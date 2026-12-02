@@ -131,6 +131,7 @@ import {
 	type PanelId,
 } from "./layout-types.ts";
 import { DrawersLayout } from "./layout-drawers.ts";
+import { registerBashTool } from "./bash-tool.ts";
 import { FileTree, MIN_TREE_COLS } from "./filetree/index.ts";
 import {
 	alignTurnSpans,
@@ -568,6 +569,8 @@ interface ToolEntry {
 	id: string;
 	name: string;
 	args: string;
+	/** The call's `description` argument: what the command does. */
+	description?: string;
 	output: string;
 	active: boolean;
 	isError: boolean;
@@ -703,6 +706,7 @@ function ingestToolCall(id: string, name: string, args: any, startedAt?: number)
 		id,
 		name,
 		args: argsJson(args),
+		description: typeof args?.description === "string" ? args.description : undefined,
 		output: "",
 		active: true,
 		isError: false,
@@ -2977,6 +2981,7 @@ function reconcileLayout(theme: Theme): void {
 // ─── wiring ──────────────────────────────────────────────────────────────────
 
 export default function (pi: ExtensionAPI) {
+	registerBashTool(pi);
 	pi.registerFlag("no-split", {
 		description: "Start bare: skip the split-view drawers (Thinking / Tool Usage)",
 		type: "boolean",

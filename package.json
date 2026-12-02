@@ -25,6 +25,7 @@
 	"files": [
 		"split-view.ts",
 		"helpers.ts",
+		"bash-tool.ts",
 		"thinking-hud.ts",
 		"tool-highlighter.ts",
 		"layout-manager.ts",
