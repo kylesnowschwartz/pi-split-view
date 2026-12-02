@@ -5,6 +5,7 @@ import {
 	initToolHighlighter,
 	isTreeSitterReady,
 	highlightBashCommand,
+	styleBashRowLabel,
 	highlightCliOutputLine,
 	highlightCliOutput,
 	isLightTheme,
@@ -189,4 +190,16 @@ test("highlightCliOutputLine: node:test, tsc, git --stat, lossless round-trip & 
 	// ANSI-passthrough invariant: pre-colored line returned completely untouched.
 	const preColored = "\x1b[38;5;208merror TS2339: already styled\x1b[0m";
 	assert.equal(highlightCliOutputLine(preColored, theme), preColored);
+});
+
+test("styleBashRowLabel colours the command fallback and leaves a description plain", () => {
+	const theme = makeMockTheme("dark");
+	const command = "echo hi; ls -la | head -3";
+	for (const description of [undefined, "", null as unknown as undefined]) {
+		const styled = styleBashRowLabel(description, command, 80, theme, false);
+		assert.ok(/\x1b\[[0-9;]*m/.test(styled), "fallback label carries ANSI colour codes");
+		assert.equal(stripAnsi(styled), command);
+	}
+	assert.equal(styleBashRowLabel("List files", command, 80, theme, false), "List files");
+	assert.equal(stripAnsi(styleBashRowLabel(undefined, command, 10, theme, false)), "echo hi;…");
 });

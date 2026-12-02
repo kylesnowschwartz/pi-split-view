@@ -1,6 +1,7 @@
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import type { Highlighter, Theme as LumisTheme } from "@lumis-sh/lumis";
 import type { TerminalFormatter, TerminalOptions } from "@lumis-sh/lumis/formatters";
+import { bashRowLabel, fitToCells } from "./helpers.ts";
 
 // ─── ANSI utilities ───────────────────────────────────────────────────────────
 
@@ -323,6 +324,24 @@ export function highlightBashCommand(
 		}
 	}
 	return highlightBashFallback(cmd, theme, lightTheme);
+}
+
+/**
+ * A drawer row's label cut to `cells` cells: the call's description as plain
+ * text, or, without one, the command's first line with bash highlighting.
+ */
+export function styleBashRowLabel(
+	description: string | undefined,
+	command: string,
+	cells: number,
+	theme?: Theme,
+	lightTheme = false,
+	measure?: (text: string) => number,
+): string {
+	const label = bashRowLabel(description, command);
+	const fitted = fitToCells(label.text, cells, measure);
+	if (!fitted || label.isDescription) return fitted;
+	return highlightBashCommand(fitted, theme, lightTheme);
 }
 
 // ─── grc-style Semantic CLI Output Colouriser ─────────────────────────────────
