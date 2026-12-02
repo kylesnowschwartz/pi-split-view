@@ -43,7 +43,7 @@ Notable changes to `pi-split-view`. Versioning is [SemVer](https://semver.org/).
 - The drawers view is the only layout. It is on at startup unless pi runs with
   `--no-split`, and `/split` toggles between it and the bare pi layout.
 - Config shape of `~/.pi/agent/ui-panels.json`. The keys are `toolMode`, `toolsScope`,
-  `trimResponse`, `answerDivider`, `thinkingScope`, `thinkingMode`,
+  `trimResponse`, `thinkingScope`, `thinkingMode`,
   `thinkingHudMode` and a new top-level
   `drawers: { thinking: { open, height }, tools: { open, height } }`. The keys `split`,
   `thinking`, `tools`, `files`, `diff`, `slots`, `bandHeight`, `toolsWidthPct`,
@@ -68,8 +68,8 @@ Notable changes to `pi-split-view`. Versioning is [SemVer](https://semver.org/).
   tool cards.
 - The one-row file summary below the editor (`📂 53  a.ts · b.ts  +50`).
 - The response doc this extension built for response-only mode, with the `responseSource`
-  config key and `/split-response-source`. A config file that still has the key loads;
-  the key is ignored.
+  and `answerDivider` config keys, `/split-response-source` and `/split-divider`. A config
+  file that still has either key loads; the key is ignored.
 - Subagent tool calls in the Tool Usage drawer.
 - Drawer card bodies for tools other than `bash`: syntax-highlighted code, coloured
   diffs, JSON arguments, inline images and pi's own tool rows, and the Tree-sitter
