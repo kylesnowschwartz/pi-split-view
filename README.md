@@ -56,8 +56,8 @@ The Thinking drawer above is collapsed to its one-row bar; the Tool Usage drawer
 - **Codemode card** — the label is the script's leading comment (after any
   `// @options:` line), or else its first line of code with JavaScript highlighting.
   An open card shows the script, one line per tool call it made (status, tool,
-  arguments, time, and the error of a failed call), then its output. While codemode is
-  active, the model is asked to start each script with that comment. Codemode is off by
+  arguments, time, and the error of a failed call), then its output and the images it
+  showed. While codemode is active and the drawers are shown, the model is asked to start each script with that comment. Codemode is off by
   default; turn it on with `pi --tools +codemode` or `"defaultTools": ["+codemode"]` in
   pi's settings.
 - **Bash description** — the extension registers pi's own `bash` tool with one more,

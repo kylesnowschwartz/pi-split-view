@@ -137,12 +137,14 @@ import {
 	capToolText,
 	drawerRowLabel,
 	scriptOutput,
+	scriptText,
+	resultImages,
 	scriptToolCalls,
 	type ScriptToolCall,
 	bashRowTime,
 	capCommand,
 	fitToCells,
-	durationText,
+	callDurationText,
 	firstLinePlain,
 	formatDuration,
 	padTime,
@@ -577,6 +579,8 @@ interface ToolEntry {
 	isError: boolean;
 	/** 1-indexed user turn that triggered this tool call. */
 	turn: number;
+	/** Run time (ms) pi saved with a resumed call's result. */
+	durationMs?: number;
 	/** Wall-clock start/end (ms) of LIVE calls; absent for resumed history. */
 	startedAt?: number;
 	endedAt?: number;
@@ -593,6 +597,10 @@ interface ToolEntry {
 	liveText?: string;
 	/** The tool calls a codemode script made, from its latest result. */
 	scriptCalls?: ScriptToolCall[];
+	/** The script's highlighted lines and the script and theme they belong to. */
+	scriptLines?: { key: string; lines: string[] };
+	/** Images a codemode script showed, newest MAX_SCRIPT_IMAGES. */
+	images?: ImageBlock[];
 }
 const toolsBy = new Map<string, ToolEntry>();
 const toolOrder: string[] = [];
@@ -690,6 +698,19 @@ function setToolOutput(e: ToolEntry, text: string): void {
 	e.outputLines = nonBlank;
 }
 
+/** Images a codemode card keeps, and the rows each may take. */
+const MAX_SCRIPT_IMAGES = 4;
+const SCRIPT_IMAGE_ROWS = 12;
+
+/** A codemode entry's script in JavaScript colours, one string per line,
+ * highlighted once per script and theme. */
+function scriptLinesOf(e: ToolEntry, th: Theme): string[] {
+	const key = `${th.name ?? ""}:${isLightTheme(th)}\u0000${e.command}`;
+	if (e.scriptLines?.key !== key)
+		e.scriptLines = { key, lines: highlightJavaScript(scriptText(e.command.trim())) };
+	return e.scriptLines.lines;
+}
+
 /** Asks for the comment a codemode row uses as its label. */
 const CODEMODE_LABEL_GUIDELINE =
 	"Start each codemode script with a one-line `//` comment that says what the script does, after the `// @options:` line when there is one.";
@@ -740,6 +761,8 @@ function ingestToolResult(id: string, result: any, isError: boolean, endedAt?: n
 		text = scriptOutput(text);
 		const calls = scriptToolCalls(result?.details);
 		if (calls.length > 0) e.scriptCalls = calls;
+		const images = resultImages(result, MAX_SCRIPT_IMAGES);
+		if (images.length > 0) e.images = images;
 	}
 	if (text) setToolOutput(e, text);
 	e.active = false;
@@ -1209,6 +1232,66 @@ class BorderBottom implements Component {
 
 // MeasurementSafeVStack is imported from ./layout-types.ts.
 
+/** Inline image rows for a panel body. Image components are kept by
+ * (maxRows:mimeType:data), small LRU, so a re-render re-emits the SAME Kitty
+ * image ID — a fresh instance per frame would allocate a new placement every
+ * frame and leak them in the terminal. */
+class InlineImages {
+	private imageCache = new Map<string, Image>();
+	static readonly MAX_CACHED_IMAGES = 8;
+	constructor(private theme: Theme) {}
+	/** Render one image item. Terminals with image support get the raw rows
+	 * from a cached pi-tui Image component. Without image support, pi's text
+	 * fallback (imageFallback), as a normal padded text row. */
+	rows(
+		img: ImageBlock,
+		width: number,
+		maxRows?: number,
+	): { frags: string[]; raw: boolean } {
+		const th = this.theme;
+		if (!getCapabilities().images) {
+			const dims = getImageDimensions(img.data, img.mimeType) ?? undefined;
+			// Aligned with the tool's output rows ("  · …").
+			const fb = th.fg("toolOutput", `  · ${imageFallback(img.mimeType, dims)}`);
+			return {
+				frags: wrapTextWithAnsi(
+					capDisplayLine(fb, MAX_LINE_CHARS),
+					Math.max(1, width - 3),
+				).map((w: string) => " " + w),
+				raw: false,
+			};
+		}
+		const key = `${maxRows ?? ""}:${img.mimeType}:${img.data}`;
+		let component = this.imageCache.get(key);
+		if (component) {
+			// LRU touch.
+			this.imageCache.delete(key);
+			this.imageCache.set(key, component);
+		} else {
+			component = new Image(
+				img.data,
+				img.mimeType,
+				{ fallbackColor: (s: string) => th.fg("toolOutput", s) },
+				maxRows ? { maxHeightCells: maxRows } : {},
+			);
+			this.imageCache.set(key, component);
+			while (this.imageCache.size > InlineImages.MAX_CACHED_IMAGES)
+				this.imageCache.delete(this.imageCache.keys().next().value as string);
+		}
+		// Frame edge + 2-col inset before the image. Placement escapes draw at
+		// the cursor column (Kitty C=1, iTerm2 cursor-up keeps the column), so
+		// prefixing shifts the image right; blank reserved rows get the edge
+		// and pad like any text row.
+		const edge = th.fg("border", "│");
+		const inset = edge + "  ";
+		const blank = edge + " ".repeat(Math.max(0, width - 1));
+		const rows = component
+			.render(Math.max(1, width - 4))
+			.map((l: string) => (l ? inset + l : blank));
+		return { frags: rows, raw: true };
+	}
+}
+
 /**
  * OracleSpec body: renders the recent window with a left │ edge only — the
  * ScrollView's always-on scrollbar column is the right frame edge. Pads every
@@ -1233,11 +1316,7 @@ class RecentBody implements Component {
 	/** Per-line wrap memo for one width; holds only the lines last shown. */
 	private wrapWidth = -1;
 	private wrapMemo = new Map<string, string[]>();
-	/** Image components by (mimeType:data), small LRU. Cached so a re-render
-	 * re-emits the SAME Kitty image ID — a fresh instance per frame would
-	 * allocate a new placement every frame and leak them in the terminal. */
-	private imageCache = new Map<string, Image>();
-	private static readonly MAX_CACHED_IMAGES = 8;
+	private images: InlineImages;
 	constructor(
 		private theme: Theme,
 		private style: (line: string) => string,
@@ -1250,7 +1329,9 @@ class RecentBody implements Component {
 		/** SV-27: false = emit every row of the source instead of the newest
 		 * MAX_BODY_ROWS window. See PanelDef.windowed. */
 		private windowed = true,
-	) {}
+	) {
+		this.images = new InlineImages(theme);
+	}
 	render(width: number): string[] {
 		const th = this.theme;
 		const v = this.version();
@@ -1348,55 +1429,12 @@ class RecentBody implements Component {
 		nextMemo.set(item, frags);
 		return { frags, raw: false };
 	}
-	/** Render one image item. Terminals with image support get the raw rows
-	 * from a cached pi-tui Image component. Without image support, pi's text
-	 * fallback (imageFallback), as a normal padded text row. */
 	private imageRows(
 		img: ImageBlock,
 		width: number,
 		maxRows?: number,
 	): { frags: string[]; raw: boolean } {
-		const th = this.theme;
-		if (!getCapabilities().images) {
-			const dims = getImageDimensions(img.data, img.mimeType) ?? undefined;
-			// Aligned with the tool's output rows ("  · …").
-			const fb = th.fg("toolOutput", `  · ${imageFallback(img.mimeType, dims)}`);
-			return {
-				frags: wrapTextWithAnsi(
-					capDisplayLine(fb, MAX_LINE_CHARS),
-					Math.max(1, width - 3),
-				).map((w: string) => " " + w),
-				raw: false,
-			};
-		}
-		const key = `${maxRows ?? ""}:${img.mimeType}:${img.data}`;
-		let component = this.imageCache.get(key);
-		if (component) {
-			// LRU touch.
-			this.imageCache.delete(key);
-			this.imageCache.set(key, component);
-		} else {
-			component = new Image(
-				img.data,
-				img.mimeType,
-				{ fallbackColor: (s: string) => th.fg("toolOutput", s) },
-				maxRows ? { maxHeightCells: maxRows } : {},
-			);
-			this.imageCache.set(key, component);
-			while (this.imageCache.size > RecentBody.MAX_CACHED_IMAGES)
-				this.imageCache.delete(this.imageCache.keys().next().value as string);
-		}
-		// Frame edge + 2-col inset before the image. Placement escapes draw at
-		// the cursor column (Kitty C=1, iTerm2 cursor-up keeps the column), so
-		// prefixing shifts the image right; blank reserved rows get the edge
-		// and pad like any text row.
-		const edge = th.fg("border", "│");
-		const inset = edge + "  ";
-		const blank = edge + " ".repeat(Math.max(0, width - 1));
-		const rows = component
-			.render(Math.max(1, width - 4))
-			.map((l: string) => (l ? inset + l : blank));
-		return { frags: rows, raw: true };
+		return this.images.rows(img, width, maxRows);
 	}
 	handleMouse(ev: TuiMouseEvent): TuiMouseEventResult | undefined {
 		return panelMouse(ev, this.ctl, "body");
@@ -1748,6 +1786,7 @@ class RichToolsBody implements Component {
 	private bodyRows = new Map<number, { id: string; startRow: number }>();
 	private pendingAnchorToolId: string | null = null;
 	private static readonly MAX_CACHED_WIDTHS = 4;
+	private images: InlineImages;
 
 	constructor(
 		private theme: Theme,
@@ -1755,7 +1794,9 @@ class RichToolsBody implements Component {
 		private empty: string,
 		private minRows: () => number,
 		private ctl?: PanelCtl,
-	) {}
+	) {
+		this.images = new InlineImages(theme);
+	}
 
 	render(width: number): string[] {
 		const th = this.theme;
@@ -1886,7 +1927,24 @@ class RichToolsBody implements Component {
 					};
 
 					const bodyStartLen = rows.length;
-					this.renderRichBashBody(entry, innerWidth, zoomedTools, emitCardBodyLine);
+					const emitCardImage = (img: ImageBlock) => {
+						const { frags, raw } = this.images.rows(img, width, SCRIPT_IMAGE_ROWS);
+						if (!raw) {
+							for (const f of frags) emitCardBodyLine(f.trimStart());
+							return;
+						}
+						for (const f of frags) {
+							bodyRows.set(rows.length, { id: entry.id, startRow: cardStartRow });
+							rows.push(f);
+						}
+					};
+					this.renderRichBashBody(
+						entry,
+						innerWidth,
+						zoomedTools,
+						emitCardBodyLine,
+						emitCardImage,
+					);
 					for (let r = bodyStartLen; r < rows.length; r++) {
 						if (!bodyRows.has(r)) {
 							bodyRows.set(r, { id: entry.id, startRow: cardStartRow });
@@ -1969,6 +2027,7 @@ class RichToolsBody implements Component {
 		innerWidth: number,
 		zoomedTools: boolean,
 		emitLine: (content: string) => void,
+		emitImage: (img: ImageBlock) => void,
 	): void {
 		const th = this.theme;
 		const isLight = isLightTheme(th);
@@ -1978,12 +2037,18 @@ class RichToolsBody implements Component {
 		let emittedAny = false;
 		if (cmd && entry.name === "codemode") {
 			const codeWidth = Math.max(8, bodyWidth - 2);
-			for (const styled of highlightJavaScript(cmd)) {
+			const script = scriptLinesOf(entry, th);
+			const cap = zoomedTools ? script.length : MAX_EXPANDED_RICH_LINES;
+			for (const styled of script.slice(0, cap)) {
 				for (const w of wrapTextWithAnsi(styled, codeWidth)) emitLine(`    ${w}`);
 			}
-			for (const call of entry.scriptCalls ?? []) {
-				this.emitScriptCall(call, bodyWidth, emitLine);
-			}
+			if (script.length > cap)
+				emitLine(th.fg("dim", `    … ${script.length - cap} more lines`));
+			const calls = entry.scriptCalls ?? [];
+			const shownCalls = zoomedTools ? calls : calls.slice(-MAX_EXPANDED_RICH_LINES);
+			if (shownCalls.length < calls.length)
+				emitLine(th.fg("dim", `  … +${calls.length - shownCalls.length} earlier calls`));
+			for (const call of shownCalls) this.emitScriptCall(call, bodyWidth, emitLine);
 			emittedAny = true;
 		} else if (cmd) {
 			const cmdLines = cmd.split(/\r?\n/);
@@ -2021,6 +2086,11 @@ class RichToolsBody implements Component {
 			emittedAny = true;
 		}
 
+		for (const img of entry.images ?? []) {
+			emitImage(img);
+			emittedAny = true;
+		}
+
 		if (!emittedAny && entry.active) {
 			emitLine(th.fg("dim", "  …"));
 		}
@@ -2043,7 +2113,7 @@ class RichToolsBody implements Component {
 						? th.fg("error", "✗")
 						: th.fg("muted", "⊘");
 		const prefix = `  ${mark} ${th.fg("accent", call.name)} `;
-		const time = call.durationMs === undefined ? "" : ` ${durationText(call.durationMs)}`;
+		const time = call.durationMs === undefined ? "" : ` ${callDurationText(call.durationMs)}`;
 		const room = bodyWidth - visibleWidth(prefix) - visibleWidth(time);
 		const args = room > 0 ? fitToCells(firstLinePlain(call.args), room, visibleWidth) : "";
 		emitLine(`${prefix}${th.fg("muted", args)}${th.fg("dim", time)}`);
@@ -2555,8 +2625,10 @@ function summarizeDrawerPanel(id: "thinking" | "tools"): {
 		total++;
 		if (entry.active) running++;
 		if (entry.isError) errorCount++;
-		latestName = entry.name;
 	}
+	// The suffix names the newest call the drawer holds, whichever turns show.
+	const newestId = toolOrder[toolOrder.length - 1];
+	if (newestId) latestName = toolsBy.get(newestId)?.name ?? "";
 	if (total === 0) {
 		return { text: "idle", streaming: false, errorCount: 0 };
 	}
@@ -2784,6 +2856,9 @@ export default function (pi: ExtensionAPI) {
 					// Pass the whole message (content + details), the same
 					// shape as a live result.
 					ingestToolResult(msg.toolCallId, msg, msg.isError);
+					const restored = toolsBy.get(msg.toolCallId);
+					if (restored && typeof msg.durationMs === "number")
+						restored.durationMs = msg.durationMs;
 				} catch {
 					/* skip */
 				}
@@ -2924,9 +2999,9 @@ export default function (pi: ExtensionAPI) {
 	// the model as a hidden message. The visible prompt stays as typed.
 	pi.on("before_agent_start", (event) => {
 		// Pi lists a tool's guidelines only while that tool is active, so this
-		// rule reaches the model only in sessions with codemode on.
+		// rule reaches the model only with codemode on and the drawers shown.
 		const guidelines = event.systemPromptOptions?.toolGuidelines;
-		if (guidelines) {
+		if (guidelines && anyPanelActive()) {
 			const codemode = (guidelines.codemode ??= []);
 			if (!codemode.includes(CODEMODE_LABEL_GUIDELINE)) codemode.push(CODEMODE_LABEL_GUIDELINE);
 		}
@@ -2978,9 +3053,7 @@ export default function (pi: ExtensionAPI) {
 		const e = toolsBy.get(event.toolCallId);
 		if (e?.streaming) {
 			if (e.id === liveToolId) {
-				const final = e.name === "codemode"
-					? scriptOutput(resultText((event as any).result))
-					: resultText((event as any).result);
+				const final = resultText((event as any).result);
 				if (final) e.liveText = final;
 			} else delete e.liveText;
 		}

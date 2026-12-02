@@ -27,6 +27,9 @@ import {
 	bashRowLabel,
 	codemodeRowLabel,
 	scriptOutput,
+	scriptText,
+	callDurationText,
+	resultImages,
 	scriptToolCalls,
 	drawerRowLabel,
 	capCommand,
@@ -452,6 +455,10 @@ test("toolHudBadge maps core tools to compact 1-cell Nerd Font glyphs and custom
 	assert.equal(bash.showName, false);
 	assert.ok(bash.ansiColor.includes("166;227;161"));
 
+	const codemode = toolHudBadge("codemode", false);
+	assert.equal(codemode.icon, "\u{F0169}");
+	assert.equal(codemode.showName, false);
+
 	const edit = toolHudBadge("Edit", false);
 	assert.equal(edit.icon, "\uEE75");
 	assert.equal(edit.showName, false);
@@ -814,7 +821,16 @@ test("codemodeRowLabel skips the options line and prefers a leading comment", ()
 		text: "const a = 1;",
 		isDescription: false,
 	});
-	assert.deepEqual(codemodeRowLabel("//\nconst b = 2;"), { text: "//", isDescription: false });
+	assert.deepEqual(codemodeRowLabel("//\nconst b = 2;"), { text: "const b = 2;", isDescription: false });
+	assert.deepEqual(codemodeRowLabel("/**\n * Count the TODOs per file\n */\nrun();"), {
+		text: "Count the TODOs per file",
+		isDescription: true,
+	});
+	assert.deepEqual(codemodeRowLabel("//\n// Real label\nrun();"), {
+		text: "Real label",
+		isDescription: true,
+	});
+	assert.deepEqual(codemodeRowLabel("/*\n\n*/\nrun();"), { text: "run();", isDescription: false });
 	assert.deepEqual(codemodeRowLabel(""), { text: "", isDescription: false });
 	assert.deepEqual(drawerRowLabel({ name: "codemode", description: "ignored", command: "x()" }), {
 		text: "x()",
@@ -857,4 +873,29 @@ test("scriptToolCalls reads the call list and ignores malformed entries", () => 
 			{ name: "read", args: "{}", status: "error", durationMs: undefined, error: "nope" },
 		],
 	);
+});
+
+test("scriptText turns CRLF and CR line breaks into LF", () => {
+	assert.equal(scriptText("a\r\nb\rc\n"), "a\nb\nc\n");
+});
+
+test("callDurationText shows whole milliseconds under one second", () => {
+	assert.equal(callDurationText(42.4), "42ms");
+	assert.equal(callDurationText(999.4), "999ms");
+	assert.equal(callDurationText(1500), "1.5s");
+});
+
+test("resultImages keeps the newest image items only", () => {
+	const img = (n: number) => ({ type: "image", data: `d${n}`, mimeType: "image/png" });
+	const content = [{ type: "text", text: "/tmp/a.png" }, img(1), img(2), img(3)];
+	assert.deepEqual(resultImages({ content }, 2), [
+		{ data: "d2", mimeType: "image/png" },
+		{ data: "d3", mimeType: "image/png" },
+	]);
+	assert.deepEqual(resultImages(undefined, 2), []);
+});
+
+test("bashRowTime shows the saved run time of a resumed call", () => {
+	assert.equal(bashRowTime({ active: false, durationMs: 420 }, 0), "0.4s");
+	assert.equal(bashRowTime({ active: false }, 0), "");
 });

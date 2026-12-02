@@ -6,10 +6,12 @@ import {
 	isTreeSitterReady,
 	highlightBashCommand,
 	styleDrawerRowLabel,
+	highlightJavaScript,
 	highlightCliOutputLine,
 	highlightCliOutput,
 	isLightTheme,
 } from "../tool-highlighter.ts";
+import { scriptText } from "../helpers.ts";
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 const stripAnsi = (s: string): string => s.replace(ANSI_RE, "");
@@ -218,4 +220,11 @@ test("styleDrawerRowLabel colours a codemode code line as JavaScript and leaves 
 		false,
 	);
 	assert.equal(described, "List the files");
+});
+
+test("a CRLF script highlights to one row per line", () => {
+	initTheme("dark");
+	const rows = highlightJavaScript(scriptText("const a = 1;\r\nconst b = 2;\r\nrun();"));
+	assert.equal(rows.length, 3);
+	assert.ok(rows.every((r) => !r.includes("\r")));
 });

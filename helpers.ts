@@ -101,6 +101,18 @@ export interface ImageBlock {
 	mimeType: string;
 }
 
+/** The image items of a tool result's content, newest `max` of them. */
+export function resultImages(result: unknown, max: number): ImageBlock[] {
+	const content = (result as { content?: unknown } | undefined)?.content;
+	if (!Array.isArray(content)) return [];
+	const images: ImageBlock[] = [];
+	for (const c of content) {
+		if (c?.type === "image" && typeof c.data === "string" && typeof c.mimeType === "string")
+			images.push({ data: c.data, mimeType: c.mimeType });
+	}
+	return images.slice(-Math.max(0, max));
+}
+
 /** Live-output view of a streaming tool: the last `max` lines of its raw
  * output, shaped for a terminal-like panel. Unlike the trimmed previews it
  * keeps indentation and blank lines; it drops escape sequences and control
@@ -185,12 +197,16 @@ export interface BashRowTiming {
 	active: boolean;
 	startedAt?: number;
 	endedAt?: number;
+	/** Run time pi saved with a resumed call's result. */
+	durationMs?: number;
 }
 
 /** A drawer row's time: whole seconds so far while running (`7s`), the
- * duration once ended, empty when the start is unknown (resumed history). */
+ * duration once ended, the saved run time of a resumed call, empty when
+ * none is known. */
 export function bashRowTime(call: BashRowTiming, now: number): string {
-	if (call.startedAt === undefined) return "";
+	if (call.startedAt === undefined)
+		return !call.active && call.durationMs !== undefined ? durationText(call.durationMs) : "";
 	if (call.active) return `${Math.max(0, Math.floor((now - call.startedAt) / 1000))}s`;
 	if (call.endedAt === undefined) return "";
 	return durationText(call.endedAt - call.startedAt);
@@ -246,29 +262,49 @@ export function bashRowLabel(description: string | undefined, command: string): 
 }
 
 /** A codemode row's label. A leading `// @options:` line is skipped. When
- * the next non-blank line is a `//` or `/* … *\/` comment, the label is its
- * text; otherwise it is that line of code. */
+ * the script opens with a `//` or `/* … *\/` comment, the label is the
+ * comment's first non-empty text (a leading `*` dropped); otherwise it is
+ * the first line of code. */
 export function codemodeRowLabel(script: string): DrawerRowLabel {
 	let optionsSkipped = false;
+	let openComment: "line" | "block" | null = null;
 	for (const line of textLines(script)) {
 		const code = firstLinePlain(line);
+		if (openComment === "block") {
+			const close = code.indexOf("*/");
+			const described = commentText(close < 0 ? code : code.slice(0, close));
+			if (described) return { text: described, isDescription: true };
+			if (close >= 0) openComment = null;
+			continue;
+		}
 		if (!code) continue;
-		if (!optionsSkipped && OPTIONS_LINE_RE.test(code)) {
+		if (!optionsSkipped && !openComment && OPTIONS_LINE_RE.test(code)) {
 			optionsSkipped = true;
 			continue;
 		}
-		let comment: string | undefined;
-		if (code.startsWith("//")) comment = code.replace(/^\/+/, "");
-		else if (code.startsWith("/*")) {
+		optionsSkipped = true;
+		if (code.startsWith("//")) {
+			const described = commentText(code.replace(/^\/+/, ""));
+			if (described) return { text: described, isDescription: true };
+			openComment = "line";
+			continue;
+		}
+		if (code.startsWith("/*")) {
 			const body = code.slice(2);
 			const close = body.indexOf("*/");
-			comment = (close < 0 ? body : body.slice(0, close)).replace(/^\*+/, "");
+			const described = commentText(close < 0 ? body : body.slice(0, close));
+			if (described) return { text: described, isDescription: true };
+			openComment = close < 0 ? "block" : null;
+			continue;
 		}
-		const described = comment === undefined ? "" : firstLinePlain(comment);
-		if (described) return { text: described, isDescription: true };
 		return { text: code, isDescription: false };
 	}
 	return { text: "", isDescription: false };
+}
+
+/** A comment line's text without leading `*`s, cleaned like a description. */
+function commentText(text: string): string {
+	return firstLinePlain(text.replace(/^\s*\*+/, ""));
 }
 
 /** A drawer row's label for a bash or codemode call. */
@@ -314,6 +350,18 @@ const SCRIPT_RESULT_HEADER_RE = /^Script (?:completed|failed)\r?\nWall time [^\n
  * time and "Output:" header lines. */
 export function scriptOutput(text: string): string {
 	return text.replace(SCRIPT_RESULT_HEADER_RE, "");
+}
+
+/** A codemode script ready to highlight: line breaks as `\n` only. */
+export function scriptText(code: string): string {
+	return code.replace(/\r\n?/g, "\n");
+}
+
+/** A tool call's duration inside a script: whole milliseconds under one
+ * second (`42ms`), else as `durationText`. */
+export function callDurationText(ms: number): string {
+	if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+	return durationText(ms);
 }
 
 /** Terminal cells of plain text, one per code point. */
@@ -836,6 +884,7 @@ export interface ToolHudBadge {
 
 const COMPACT_ICON_TOOLS = new Set([
 	"bash",
+	"codemode",
 	"run",
 	"shell",
 	"read",
@@ -862,6 +911,7 @@ export function toolHudBadge(name: string, light = false): ToolHudBadge {
 	const green = light ? "\x1b[38;2;64;160;43m" : "\x1b[38;2;166;227;161m";
 	const teal = light ? "\x1b[38;2;23;146;153m" : "\x1b[38;2;148;226;213m";
 	const mauve = light ? "\x1b[38;2;136;57;239m" : "\x1b[38;2;203;166;247m";
+	const yellow = light ? "\x1b[38;2;223;142;29m" : "\x1b[38;2;249;226;175m";
 
 	const showName = !COMPACT_ICON_TOOLS.has(lower);
 
@@ -880,6 +930,9 @@ export function toolHudBadge(name: string, light = false): ToolHudBadge {
 	}
 	if (lower === "bash" || lower === "run" || lower === "shell") {
 		return { icon: "\u{F0BE0}", ansiColor: green, showName }; // nf-md-wrench_outline
+	}
+	if (lower === "codemode") {
+		return { icon: "\u{F0169}", ansiColor: yellow, showName }; // nf-md-code_braces
 	}
 	if (
 		lower === "agent" ||
