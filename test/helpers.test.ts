@@ -180,12 +180,19 @@ test("liveTailLines sanitises escapes, carriage returns and tabs", () => {
 	assert.deepEqual(liveTailLines("a\tb\x07", 5).lines, ["a       b"]);
 });
 
-test("keepsInResponseOnly drops tool calls and text-less assistant messages only", () => {
+test("keepsInResponseOnly drops bash calls and text-less assistant messages only", () => {
 	const child = (name: string, lastMessage?: { content?: unknown }) => ({
 		constructor: { name },
 		lastMessage,
 	});
-	assert.equal(keepsInResponseOnly(child("ToolExecutionComponent")), false);
+	const toolRow = (toolName: string) => ({
+		constructor: { name: "ToolExecutionComponent" },
+		toolName,
+	});
+	assert.equal(keepsInResponseOnly(toolRow("bash")), false);
+	assert.equal(keepsInResponseOnly(toolRow("read")), true);
+	assert.equal(keepsInResponseOnly(toolRow("edit")), true);
+	assert.equal(keepsInResponseOnly(toolRow("my_custom_tool")), true);
 	assert.equal(keepsInResponseOnly(child("UserMessageComponent")), true);
 	assert.equal(keepsInResponseOnly(child("CustomEntryComponent")), true);
 	assert.equal(keepsInResponseOnly(child("Spacer")), true);
@@ -242,10 +249,10 @@ test("keepsInResponseOnly drops internal notification user components while keep
 	assert.equal(keepsInResponseOnly(user(undefined)), true);
 });
 
-test("normalizeConfig reads responseSource strictly", () => {
-	assert.equal(normalizeConfig({}).responseSource, "messages");
-	assert.equal(normalizeConfig({ responseSource: "transcript" }).responseSource, "transcript");
-	assert.equal(normalizeConfig({ responseSource: "other" as any }).responseSource, "messages");
+test("normalizeConfig loads a config that still carries a responseSource key", () => {
+	const cfg = normalizeConfig({ responseSource: "messages", trimResponse: true } as any);
+	assert.equal(cfg.trimResponse, true);
+	assert.equal("responseSource" in cfg, false);
 });
 
 test("normalizeConfig: drawers keeps only well-typed open and height per drawer", () => {

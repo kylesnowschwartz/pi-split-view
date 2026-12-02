@@ -181,24 +181,32 @@ export function isInternalNotificationText(text: string): boolean {
 	);
 }
 
-/** pi auto-discovers every *.ts in an extensions dir; no-op factory. */
+/** The one tool whose calls the Tool Usage drawer holds. */
+export const DRAWER_TOOL_NAME = "bash";
+
+/** Whether the Tool Usage drawer holds calls of this tool. */
+export function isDrawerTool(toolName: unknown): boolean {
+	return toolName === DRAWER_TOOL_NAME;
+}
+
 /** As much of a pi transcript component as `keepsInResponseOnly` reads. */
 export interface TranscriptChild {
 	constructor: { name: string };
+	/** Tool name of a `ToolExecutionComponent` row. */
+	toolName?: unknown;
 	lastMessage?: { content?: unknown };
 	text?: unknown;
 }
 
 /**
- * Whether response-only mode with responseSource "transcript" draws a child
- * of pi's transcript: everything but tool calls (the Tool Usage panel owns
- * those), internal task-notification/progress-warning user messages, and
- * assistant messages with no text, which would draw only a thinking label or
- * nothing.
+ * Whether response-only mode draws a child of pi's transcript: everything
+ * but bash calls (the Tool Usage drawer holds those), internal
+ * task-notification/progress-warning user messages, and assistant messages
+ * with no text, which would draw only a thinking label or nothing.
  */
 export function keepsInResponseOnly(child: TranscriptChild): boolean {
 	const kind = child?.constructor?.name;
-	if (kind === "ToolExecutionComponent") return false;
+	if (kind === "ToolExecutionComponent") return !isDrawerTool(child.toolName);
 	if (kind === "UserMessageComponent") {
 		const text = (child as any).text;
 		if (typeof text === "string" && isInternalNotificationText(text))

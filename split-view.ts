@@ -4,7 +4,7 @@
  * One layout, composed in ONE layer owned by layout-manager (fullscreen):
  *
  *   VStack(
- *     Messages            pi's transcript, or the response-only doc
+ *     Messages            pi's transcript, or the trimmed transcript
  *     editor dock         pi's own pending/status/editor/footer, reused verbatim
  *     Thinking drawer     one-row bar when collapsed, framed panel when open
  *     Tool Usage drawer   one-row bar when collapsed, framed panel when open
@@ -17,8 +17,8 @@
  * is set and pi's own layout shows. The drawers need the layout engine and
  * only work in fullscreen.
  *
- * With trimResponse on, Messages is the response doc ScrollView instead of
- * pi's transcript.
+ * With trimResponse on, Messages is pi's transcript minus bash calls (the
+ * Tool Usage drawer holds those) instead of the full transcript.
  *
  * Commands:
  *   /split              toggle the drawers view: OFF = bare pi layout, ON =
@@ -30,7 +30,7 @@
  *   /split-tools-view / -expand / -live    Tool Usage body options
  *   /split-turn         page Thinking and Tool Usage by turn
  *   /split-trim-response toggle panel C: pi transcript ↔ response-only view
- *   /split-response-source / /split-divider   response-only options
+ *   /split-divider      response-only option
  *   /split-save       persist current state as startup defaults for NEW
  *                     windows (toggles are session-local by default, so
  *                     concurrent pi windows don't clobber each other)
@@ -46,24 +46,11 @@
  * history stays in the transcript either way.
  *
  * Panel C trim mode (trimResponse): the transcript region of pi's base root is
- * swapped for an extension-owned ScrollView over a document of user / assistant
- * messages (reused from branch + streamed live via pi's own message
- * components), so rendering matches the native transcript minus tool calls,
- * thinking blocks and extension custom entries. pi's startup header and
- * loaded-resources listing stay mounted above those messages (SV-26). The
- * editor dock
+ * swapped for an extension-owned ScrollView over pi's own startup header,
+ * loaded-resources listing and the LIVE children of pi's chat container minus
+ * bash call rows (SV-26). Every other row, including non-bash tool calls,
+ * draws exactly as in the full transcript. The editor dock
  * (pending/status/editor/footer) is reused verbatim, so input is untouched.
- *
- * Response-only is native-parity BY DESIGN (SV-09/SV-10/SV-18, USER DECISION
- * 2026-10-07, decisions/E-policy.md): it shows TEXT content only — pi's own
- * transcript renders user messages as text and drops non-text blocks, so
- * image-only user turns render nothing there either; it keeps FULL scrollback
- * (unbounded — pi's own transcript is unbounded and offers no virtualization
- * primitive, so this matches the platform's cost model, a constant factor
- * only); and it preserves the NUMERIC scroll offset across branch switches —
- * the ScrollView clamps the old offset into the new content, exactly like
- * the native transcript on the same /tree switch. Toggling trim itself does
- * not move the response doc's scroll position.
  *
  * Single-TUI-context assumption (SV-20): this extension and layout-manager.ts
  * assume ONE interactive TUI context per process. Module state (tuiRef, panel
@@ -87,9 +74,6 @@ import {
 	getLanguageFromPath,
 	highlightCode,
 	renderDiff,
-	AssistantMessageComponent,
-	UserMessageComponent,
-	getMarkdownTheme,
 	type ExtensionAPI,
 	type ExtensionContext,
 	type Theme,
@@ -118,7 +102,6 @@ import {
 	type ThinkingScope,
 	type ThinkingMode,
 	type ThinkingHudMode,
-	type ResponseSource,
 } from "./ui-panels-config.ts";
 import {
 	ThinkingAiRefiner,
@@ -156,6 +139,7 @@ import {
 	capToolText,
 	formatDuration,
 	formatToolArgSummary,
+	isDrawerTool,
 	isInternalNotificationText,
 	isToolExpanded,
 	keepsInResponseOnly,
@@ -269,10 +253,6 @@ function enqueueRecentThinkingLines(maxLines = 8): void {
  * dashed line) or "space" (plain blank line). Session-local; /split-divider,
  * persisted by /split-save. */
 let answerDividerMode: "rule" | "space" = "rule";
-/** What response-only mode draws: "messages" = the response doc this
- * extension builds; "transcript" = pi's own transcript minus tool calls.
- * Session-local; /split-response-source, persisted by /split-save. */
-let responseSource: ResponseSource = "messages";
 let toolMode: ToolModeCfg = "compact";
 /** Tool panel turn scope: "visible" (auto-sync with Messages viewport),
  * "turn" (latest turn only), or "all" (all turns). Persisted by /split-save. */
@@ -557,53 +537,7 @@ function thinkingLines(theme: Theme, width: number): string[] {
 	return out;
 }
 
-// ─── response doc (panel C trim mode) ───────────────────────────────
-
-/**
- * Panel C's document: user + assistant messages only, rendered with pi's own
- * transcript components. Built from the branch (session start / tree) and
- * streamed live (message_start/update/end). Assistant content is filtered to
- * drop thinking blocks (panel A owns those) — tool calls never render here
- * (panel B owns those), so an assistant message with no text is skipped.
- */
-const responseDoc = new Container();
-let streamingResponseComponent: AssistantMessageComponent | null = null;
-
-/** Live theme proxy captured from ctx.ui.theme / the widget factory; it
- * resolves the current global theme on every access, so answer dividers never
- * go stale after a theme change (the doc is rebuilt on change anyway). */
-let docTheme: Theme | null = null;
-
-/** One dim rule separating consecutive assistant messages in the response-only
- *  doc. Dashed (and dim) so it reads fainter than the panel borders. */
-class AnswerDivider implements Component {
-	render(width: number): string[] {
-		const rule = "┄".repeat(Math.max(0, width));
-		return [docTheme ? docTheme.fg("dim", rule) : rule];
-	}
-	invalidate(): void {}
-	dispose(): void {}
-}
-
-/** Role of the last message actually added to the response doc. */
-let lastResponseRole: "user" | "assistant" | null = null;
-
-/**
- * Begin a response-doc entry: always a blank spacer between turns, plus the
- * divider ONLY between two successive assistant messages (never around a user
- * message). `answerDivider` = "space" drops the rule, leaving plain
- * blank-line spacing.
- */
-function beginResponseEntry(role: "user" | "assistant"): void {
-	if (responseDoc.children.length > 0) responseDoc.addChild(new Spacer(1));
-	if (
-		role === "assistant" &&
-		lastResponseRole === "assistant" &&
-		answerDividerMode === "rule"
-	)
-		responseDoc.addChild(new AnswerDivider());
-	lastResponseRole = role;
-}
+// ─── branch messages ─────────────────────────────────────────────────────────
 
 function messageText(msg: any): string {
 	const c = msg?.content;
@@ -616,53 +550,6 @@ function messageText(msg: any): string {
 	return "";
 }
 
-/** Content with thinking blocks and tool calls stripped (panel C is response-only). */
-function responseContent(msg: any): any[] {
-	return (Array.isArray(msg?.content) ? msg.content : []).filter(
-		(c: any) => c?.type !== "thinking" && c?.type !== "toolCall",
-	);
-}
-
-/** Append a message to the response doc (user or assistant). */
-function addResponseMessage(msg: any): void {
-	try {
-		if (msg.role === "user") {
-			const text = messageText(msg);
-			if (!text.trim() || isInternalNotificationText(text)) return;
-			beginResponseEntry("user");
-			responseDoc.addChild(new UserMessageComponent(text, getMarkdownTheme()));
-			return;
-		}
-		if (msg.role === "assistant") {
-			const content = responseContent(msg);
-			const hasText = content.some(
-				(c: any) =>
-					c?.type === "text" && typeof c.text === "string" && c.text.trim(),
-			);
-			// Keep empty-text messages whose stopReason shows an error marker.
-			if (!hasText && msg.stopReason !== "error" && msg.stopReason !== "aborted")
-				return;
-			beginResponseEntry("assistant");
-			// toolCalls are stripped too so the component's error/abort markers
-			// render (it suppresses them when toolCalls exist — in the full
-			// transcript the tool components show errors instead).
-			responseDoc.addChild(
-				new AssistantMessageComponent(
-					{ ...msg, content },
-					true,
-					getMarkdownTheme(),
-					"Thinking…",
-					1,
-					[],
-				),
-			);
-		}
-	} catch {
-		/* theme not ready yet — skipped; rebuilt on next reconstruct */
-	}
-}
-
-/** Rebuild the whole response doc from the current branch. */
 /** Read the active context entries (respecting compaction boundaries, matching
  * Pi's interactive chatContainer), falling back to getBranch(). */
 function activeContextEntries(ctx: ExtensionContext): any[] {
@@ -671,72 +558,6 @@ function activeContextEntries(ctx: ExtensionContext): any[] {
 		return sm.buildContextEntries();
 	}
 	return ctx.sessionManager.getBranch();
-}
-
-function rebuildResponseDoc(ctx: ExtensionContext): void {
-	responseDoc.clear();
-	streamingResponseComponent = null;
-	lastResponseRole = null;
-	const branch = activeContextEntries(ctx);
-	for (const entry of branch) {
-		if (entry.type !== "message") continue;
-		const msg = (entry as any).message;
-		if (msg) addResponseMessage(msg);
-	}
-}
-
-/** Live-stream an assistant message into the doc (lazy: created on first visible text). */
-function responseMessageUpdate(msg: any): void {
-	if (msg?.role !== "assistant") return;
-	const stripped = { ...msg, content: responseContent(msg) };
-	const hasVisible = stripped.content.some(
-		(c: any) => c?.type === "text" && typeof c.text === "string" && c.text.trim(),
-	);
-	if (!streamingResponseComponent) {
-		// Pure tool-call / thinking rounds never create a component — no stray
-		// spacers accumulate in the doc.
-		if (!hasVisible) return;
-		try {
-			beginResponseEntry("assistant");
-			streamingResponseComponent = new AssistantMessageComponent(
-				undefined as any,
-				true,
-				getMarkdownTheme(),
-				"Thinking…",
-				1,
-				[],
-			);
-			responseDoc.addChild(streamingResponseComponent);
-		} catch {
-			/* theme not ready */
-			return;
-		}
-	}
-	try {
-		streamingResponseComponent.updateContent(stripped, true);
-	} catch {
-		/* ignore */
-	}
-}
-
-function responseMessageEnd(msg: any): void {
-	if (msg?.role !== "assistant") return;
-	if (streamingResponseComponent) {
-		try {
-			streamingResponseComponent.updateContent(
-				{ ...msg, content: responseContent(msg) },
-				false,
-			);
-		} catch {
-			/* ignore */
-		}
-		streamingResponseComponent = null;
-	} else {
-		// No component was streamed (no update fired, or thinking/tool-only
-		// round): finalize from the full message — addResponseMessage itself
-		// skips empty text and keeps error/abort markers.
-		addResponseMessage(msg);
-	}
 }
 
 // ─── tool buffer ─────────────────────────────────────────────────────────────
@@ -752,8 +573,6 @@ interface ToolEntry {
 	isError: boolean;
 	/** 1-indexed user turn that triggered this tool call. */
 	turn: number;
-	subagent?: boolean;
-	agent?: string;
 	/** Last image block of the result (e.g. `read` on an image file), so the
 	 * panel can render it inline like pi's transcript does. */
 	image?: ImageBlock;
@@ -954,7 +773,6 @@ function toolHeaderRow(th: Theme, e: ToolEntry, textWidth: number): string {
 		: e.isError
 			? th.fg("error", e.name)
 			: th.fg("success", e.name);
-	const badge = e.subagent ? th.fg("muted", `[${e.agent ?? "sub"}]`) : "";
 	// B1: duration (done) or live elapsed counter (running, from 1s on).
 	let dur = "";
 	if (e.startedAt !== undefined) {
@@ -963,7 +781,7 @@ function toolHeaderRow(th: Theme, e: ToolEntry, textWidth: number): string {
 		else if (e.active && Date.now() - e.startedAt >= 1000)
 			dur = th.fg("warning", ` ${formatDuration(Date.now() - e.startedAt, true)}`);
 	}
-	const prefix = `${mark} ${name}${badge}${dur}`;
+	const prefix = `${mark} ${name}${dur}`;
 	const room = textWidth - visibleWidth(prefix) - 1;
 	const args =
 		e.args && room >= 8
@@ -2224,7 +2042,6 @@ class RichToolsBody implements Component {
 		const hud = toolHudBadge(e.name, isLightTheme(th));
 		const iconStr = `${hud.ansiColor}${hud.icon}\x1b[0m`;
 		const nameStr = hud.showName ? ` ${th.fg("toolTitle", th.bold(e.name))}` : "";
-		const badge = e.subagent ? th.fg("muted", ` [${e.agent ?? "sub"}]`) : "";
 		let dur = "";
 		if (e.startedAt !== undefined) {
 			if (e.endedAt !== undefined)
@@ -2232,7 +2049,7 @@ class RichToolsBody implements Component {
 			else if (e.active && Date.now() - e.startedAt >= 1000)
 				dur = th.fg("muted", ` ${formatDuration(Date.now() - e.startedAt, true)}`);
 		}
-		const prefix = `${caret} ${mark} ${iconStr}${nameStr}${badge}${dur}`;
+		const prefix = `${caret} ${mark} ${iconStr}${nameStr}${dur}`;
 		const room = innerWidth - visibleWidth(prefix) - 1;
 		const summary = room >= 4 ? formatToolArgSummary(e.name, e.args, room) : "";
 		if (!summary) return prefix;
@@ -2767,13 +2584,13 @@ function buildZoom(theme: Theme, id: PanelId): Component | null {
 
 /**
  * Panel C trim mode: replace the transcript region of the base root with a
- * ScrollView over our response doc. The editor dock (pending/status/editor/
+ * ScrollView over the trimmed doc. The editor dock (pending/status/editor/
  * widgets/footer) is reused verbatim from the base root's second entry, so
  * input is untouched and the composition stays lossless to toggle.
  */
 let responseScrollView: ScrollView | null = null;
 
-/** Container for the trimmed doc (startup containers + response doc), the
+/** Container for the trimmed doc (startup containers + transcript minus bash calls), the
  * child of responseScrollView. Built lazily; holds live references into pi's
  * base tree, so it stays valid across theme changes and resource reloads. */
 let responseDocHost: Container | null = null;
@@ -2807,17 +2624,16 @@ function baseDockOf(base: any): Component | null {
 
 /**
  * SV-26: build the trimmed panel's document: pi's own startup header and
- * loaded-resources containers mounted above the response doc. Those two
+ * loaded-resources containers mounted above the chat rows. Those two
  * containers are children[0..1] of the transcript's documentContainer and
  * hold the startup banner + [Context]/[Skills]/[Prompts]/[Extensions]
- * listing. Trim mode unmounts the base transcript, which erased them; the
- * response doc mirrors branch messages only and never contained them.
+ * listing; trim mode unmounts the base transcript, so they mount here.
  * Mounting the LIVE instances here (not snapshots) keeps ctrl+o header
  * expansion, theme updates and /reload resource refreshes working, and never
  * double-mounts: while trim is on the base transcript is unmounted, and when
  * trim toggles off these containers return with it. Requires exactly the
- * expected [header, resources, chat] triple; any other shape degrades to the
- * old response-only doc (never risk mounting chatContainer here).
+ * expected [header, resources, chat] triple; any other shape mounts no
+ * startup containers (never risk mounting chatContainer here).
  */
 class ResponseDocHostContainer extends Container {
 	override render(width: number): string[] {
@@ -2842,7 +2658,7 @@ function buildTrimDoc(base: Component): Container {
 				responseDocHost.addChild(kids[1]);
 			}
 		} catch {
-			/* unexpected tree shape — response doc only */
+			/* unexpected tree shape — no startup or chat rows */
 		}
 		responseDocHost.addChild(new ResponseBody(base));
 	}
@@ -2850,7 +2666,7 @@ function buildTrimDoc(base: Component): Container {
 }
 
 /**
- * pi's own transcript minus tool calls. It draws the LIVE components of pi's
+ * pi's own transcript minus bash calls. It draws the LIVE components of pi's
  * chat container, so whatever pi and other extensions draw there (markdown
  * transformers, custom entries, custom messages, notices) renders and takes
  * mouse input as in the full transcript. The kept children are re-read on
@@ -2886,10 +2702,8 @@ class TranscriptWithoutTools extends Container {
 }
 
 /**
- * The body of the trimmed doc: the response doc, or pi's transcript minus tool
- * calls when responseSource is "transcript". The source is read on every
- * render, so /split-response-source switches it without rebuilding the doc.
- * An unexpected base tree shape (no chat container) keeps the response doc.
+ * The body of the trimmed doc: pi's transcript minus bash calls. An
+ * unexpected base tree shape (no chat container) draws nothing.
  */
 class ResponseBody implements Component {
 	private readonly transcript: TranscriptWithoutTools | null;
@@ -2901,7 +2715,7 @@ class ResponseBody implements Component {
 			const kids = (baseTranscriptOf(base) as any)?.child?.children;
 			if (Array.isArray(kids) && kids.length === 3) chat = kids[2];
 		} catch {
-			/* unexpected tree shape — response doc only */
+			/* unexpected tree shape — no startup or chat rows */
 		}
 		this.transcript =
 			chat && Array.isArray((chat as any).children)
@@ -2913,17 +2727,10 @@ class ResponseBody implements Component {
 		this.rowOffset = offset;
 	}
 
-	private active(): Container {
-		return responseSource === "transcript" && this.transcript
-			? this.transcript
-			: responseDoc;
-	}
-
 	render(width: number): string[] {
-		const active = this.active();
-		if (active instanceof TranscriptWithoutTools) {
-			active.syncChildren();
-		}
+		const active = this.transcript;
+		if (!active) return [];
+		active.syncChildren();
 		const lines: string[] = [];
 		const spans: TurnSpan[] = [];
 		let turn = 0;
@@ -2952,11 +2759,10 @@ class ResponseBody implements Component {
 	}
 
 	handleMouse(event: any) {
-		return this.active().handleMouse(event);
+		return this.transcript?.handleMouse(event);
 	}
 
 	invalidate(): void {
-		responseDoc.invalidate();
 		this.transcript?.invalidate();
 	}
 }
@@ -3184,7 +2990,6 @@ export default function (pi: ExtensionAPI) {
 			WIDGET_KEY,
 			(tui, theme) => {
 				tuiRef = tui;
-				docTheme = theme;
 				themeGetter = () => ctx.ui.theme;
 				notifyFn = (msg, level) => ctx.ui.notify(msg, level);
 				initLayoutManager(tui);
@@ -3201,8 +3006,8 @@ export default function (pi: ExtensionAPI) {
 					render: (width: number) => {
 						selfHealLayout();
 						// SV-08: pi swaps the global theme object on a theme change
-						// (extensions get no event) and the composition + response doc
-						// capture ANSI at build time. Compare a color fingerprint and
+						// (extensions get no event) and the composition captures
+						// ANSI at build time. Compare a color fingerprint and
 						// recompose with the live theme ONLY on a change — ordinary
 						// state changes never rebuild the tree.
 						const liveTheme = ctx.ui.theme;
@@ -3212,7 +3017,6 @@ export default function (pi: ExtensionAPI) {
 							composedThemeFp = fp;
 							drawers.clearScrollCache();
 							if (anyPanelActive()) {
-								rebuildResponseDoc(ctx);
 								reconcileLayout(liveTheme);
 							}
 						}
@@ -3256,7 +3060,6 @@ export default function (pi: ExtensionAPI) {
 		suppressNextPinClear = false;
 		drawers.onReconstruct();
 		toolsVersionCounter++;
-		rebuildResponseDoc(ctx);
 
 		const branch = activeContextEntries(ctx);
 		// SV-27: the "turn" scope has to survive a restart / branch switch, so the
@@ -3280,7 +3083,7 @@ export default function (pi: ExtensionAPI) {
 				for (const c of msg.content) {
 					if (c?.type === "thinking" && typeof c.thinking === "string")
 						msgThoughts.push(c.thinking);
-					if (c?.type === "toolCall" && c.name) {
+					if (c?.type === "toolCall" && isDrawerTool(c.name)) {
 						try {
 							// SV-17: rebuild the bounded tools buffer from the
 							// branch through the same ingest path live events use.
@@ -3360,7 +3163,6 @@ export default function (pi: ExtensionAPI) {
 		zoomed = null;
 		answerDividerMode = cfg.answerDivider;
 		trimResponse = noSplit ? false : cfg.trimResponse;
-		responseSource = cfg.responseSource;
 		// SV-14: arm the startup composition BEFORE reconstruct — the widget
 		// factory runs synchronously inside it and is the first point where the
 		// fullscreen root is available, so the drawers are in the first paint.
@@ -3408,14 +3210,10 @@ export default function (pi: ExtensionAPI) {
 			} else if (d.type === "thinking_delta") thinking.append(d.delta ?? "");
 			else if (d.type === "thinking_end") thinking.end(d.content ?? "");
 		}
-		responseMessageUpdate((event as any).message);
 		if (anyPanelActive()) requestRender();
 	});
 
-	// Response stream (panel C trim mode): mirror user/assistant messages into
-	// the response doc. Always maintained so toggling trim mid-turn is seamless.
-	// Assistant components are created lazily on first visible text (update),
-	// so tool-only / thinking-only rounds add nothing to the doc.
+	// A new user message starts a turn.
 	pi.on("message_start", (event) => {
 		const msg = (event as any).message;
 		// SV-27: a new user message starts a new turn — with thinkingScope
@@ -3435,13 +3233,8 @@ export default function (pi: ExtensionAPI) {
 				if (thinkingScope === "turn") {
 					thinking.reset();
 				}
-				addResponseMessage(msg);
 			}
 		}
-		if (anyPanelActive()) requestRender();
-	});
-	pi.on("message_end", (event) => {
-		responseMessageEnd((event as any).message);
 		if (anyPanelActive()) requestRender();
 	});
 
@@ -3457,10 +3250,13 @@ export default function (pi: ExtensionAPI) {
 
 	// Tool stream.
 	pi.on("tool_execution_start", (event) => {
-		// SV-17: same ingest path the branch rebuild uses.
-		ingestToolCall(event.toolCallId, event.toolName, event.args, Date.now());
+		// The file tree sees every tool; the drawer holds bash calls only.
 		fileTree.toolStart(event.toolCallId, event.toolName, event.args);
-		drawers.onToolStart();
+		if (isDrawerTool(event.toolName)) {
+			// SV-17: same ingest path the branch rebuild uses.
+			ingestToolCall(event.toolCallId, event.toolName, event.args, Date.now());
+			drawers.onToolStart();
+		}
 		if (anyPanelActive()) requestRender();
 	});
 	pi.on("tool_execution_update", (event) => {
@@ -3491,36 +3287,6 @@ export default function (pi: ExtensionAPI) {
 				const final = resultText((event as any).result);
 				if (final) e.liveText = final;
 			} else delete e.liveText;
-		}
-		if (anyPanelActive()) requestRender();
-	});
-
-	// Subagent tool calls: tool panel entries with an [agent] badge.
-	pi.events.on("subagents:tool_call", (data) => {
-		const { toolName, input, agent } = (data ?? {}) as {
-			toolName?: string;
-			input?: unknown;
-			agent?: string;
-		};
-		if (!toolName) return;
-		const id = `sub:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
-		toolOrder.push(id);
-		toolsBy.set(id, {
-			id,
-			name: toolName,
-			args: argsJson(input),
-			output: "",
-			active: false,
-			isError: false,
-			turn: Math.max(1, currentTurn),
-			subagent: true,
-			agent,
-		});
-		toolsVersionCounter++;
-		if (toolOrder.length > MAX_TOOLS) {
-			const evict = toolOrder.shift()!;
-			toolsBy.delete(evict);
-			toolExpandOverrides.delete(evict);
 		}
 		if (anyPanelActive()) requestRender();
 	});
@@ -3801,29 +3567,14 @@ export default function (pi: ExtensionAPI) {
 			if (arg === "rule") answerDividerMode = "rule";
 			else if (arg === "space") answerDividerMode = "space";
 			else answerDividerMode = answerDividerMode === "rule" ? "space" : "rule";
-			// Doc children were built with the old mode → rebuild from branch.
-			rebuildResponseDoc(ctx);
 			if (anyPanelActive()) requestRender();
 			ctx.ui.notify(`Answer divider: ${answerDividerMode}`, "info");
 		},
 	});
 
-	pi.registerCommand("split-response-source", {
-		description:
-			"Response-only content: messages (user + assistant text) | transcript (pi's transcript minus tool calls, with other extensions' rendering)",
-		handler: async (args, ctx) => {
-			if (ctx.mode !== "tui") return;
-			const arg = String(args ?? "").trim().toLowerCase();
-			if (arg === "messages" || arg === "transcript") responseSource = arg;
-			else responseSource = responseSource === "messages" ? "transcript" : "messages";
-			if (anyPanelActive()) requestRender();
-			ctx.ui.notify(`Response-only content: ${responseSource}`, "info");
-		},
-	});
-
 	pi.registerCommand("split-trim-response", {
 		description:
-			"Panel C: full transcript ↔ response-only (on|off) — response-only: text-only (native parity), full scrollback, scroll offset preserved on branch switch",
+			"Panel C: full transcript ↔ response-only (on|off) — response-only: pi's transcript without bash calls",
 		handler: async (args, ctx) => {
 			if (ctx.mode !== "tui") {
 				ctx.ui.notify("/split-trim-response requires interactive mode", "error");
@@ -3843,7 +3594,7 @@ export default function (pi: ExtensionAPI) {
 					ctx.ui.notify("Layout root not ready yet", "warning");
 					return;
 				}
-				// SV-22: trim mode swaps the transcript for the response doc and
+				// SV-22: trim mode swaps the transcript for the trimmed doc and
 				// keeps only the extracted editor dock. If the dock cannot be
 				// extracted, fail loudly instead of silently leaving the native
 				// transcript while claiming response-only.
@@ -3953,7 +3704,6 @@ export default function (pi: ExtensionAPI) {
 				drawers: drawers.serialize(),
 				tree: fileTree.serialize(),
 				answerDivider: answerDividerMode,
-				responseSource,
 			});
 			ctx.ui.notify(
 				saved

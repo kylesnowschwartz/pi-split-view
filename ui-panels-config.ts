@@ -32,7 +32,6 @@ export type ToolMode = "compact" | "full";
 export type ThinkingScope = "turn" | "session";
 export type ThinkingMode = "compact" | "full";
 export type ThinkingHudMode = "ai" | "local" | "off";
-export type ResponseSource = "messages" | "transcript";
 
 /** Saved state of one drawer: expanded or collapsed, and its height in rows
  * when expanded (frame rows included). */
@@ -73,11 +72,6 @@ export interface UiPanelsConfig {
 	toolsScope?: ToolsScope;
 	/** Panel C shows response-only (own-rendered) instead of pi's full transcript. */
 	trimResponse?: boolean;
-	/** What response-only mode draws: "messages" = user + assistant text built
-	 * by this extension; "transcript" = pi's own transcript components minus
-	 * tool calls, so other extensions' markdown transformers, custom entries
-	 * and custom messages render. Defaults to "messages". */
-	responseSource?: ResponseSource;
 	/** Drawer state at startup. Absent drawers start collapsed at their
 	 * default height. */
 	drawers?: DrawersConfigInput;
@@ -103,7 +97,6 @@ export function normalizeConfig(raw: UiPanelsConfig): Required<{
 	thinkingMode: ThinkingMode;
 	thinkingHudMode: ThinkingHudMode;
 	trimResponse: boolean;
-	responseSource: ResponseSource;
 	drawers: DrawersConfigInput;
 	tree: TreeConfigInput;
 }> {
@@ -158,8 +151,6 @@ export function normalizeConfig(raw: UiPanelsConfig): Required<{
 		thinkingMode: root.thinkingMode === "full" ? "full" : "compact",
 		thinkingHudMode,
 		trimResponse: boolOr(root.trimResponse, false),
-		// Strict read: only the literal "transcript" opts in.
-		responseSource: root.responseSource === "transcript" ? "transcript" : "messages",
 		drawers,
 		tree,
 	};
