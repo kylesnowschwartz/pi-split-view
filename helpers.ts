@@ -208,17 +208,73 @@ export function firstLinePlain(text: string): string {
 	return "";
 }
 
-/** A drawer row's label: the call's description when it has one, else the
- * first line of the command. */
-export interface BashRowLabel {
+/** A drawer row's label, and whether it is a description of the call
+ * (plain text) or a line of its command or script (coloured as code). */
+export interface DrawerRowLabel {
 	text: string;
 	isDescription: boolean;
 }
 
-export function bashRowLabel(description: string | undefined, command: string): BashRowLabel {
+/** As much of a drawer call as its label reads: the tool name, the bash
+ * `description` argument, and the bash command or codemode script. */
+export interface DrawerRowCall {
+	name: string;
+	description?: string;
+	command: string;
+}
+
+/** The lines of `text`, produced one at a time so a long script is never
+ * split whole. */
+function* textLines(text: string): Generator<string> {
+	let start = 0;
+	while (start <= text.length) {
+		let end = text.indexOf("\n", start);
+		if (end < 0) end = text.length;
+		yield text.slice(start, end);
+		start = end + 1;
+	}
+}
+
+const OPTIONS_LINE_RE = /^\s*\/\/\s*@options:/;
+
+/** A bash row's label: the call's description when it has one, else the
+ * first line of the command. */
+export function bashRowLabel(description: string | undefined, command: string): DrawerRowLabel {
 	const described = firstLinePlain(description ?? "");
 	if (described) return { text: described, isDescription: true };
 	return { text: firstLinePlain(command), isDescription: false };
+}
+
+/** A codemode row's label. A leading `// @options:` line is skipped. When
+ * the next non-blank line is a `//` or `/* … *\/` comment, the label is its
+ * text; otherwise it is that line of code. */
+export function codemodeRowLabel(script: string): DrawerRowLabel {
+	let optionsSkipped = false;
+	for (const line of textLines(script)) {
+		const code = firstLinePlain(line);
+		if (!code) continue;
+		if (!optionsSkipped && OPTIONS_LINE_RE.test(code)) {
+			optionsSkipped = true;
+			continue;
+		}
+		let comment: string | undefined;
+		if (code.startsWith("//")) comment = code.replace(/^\/+/, "");
+		else if (code.startsWith("/*")) {
+			const body = code.slice(2);
+			const close = body.indexOf("*/");
+			comment = (close < 0 ? body : body.slice(0, close)).replace(/^\*+/, "");
+		}
+		const described = comment === undefined ? "" : firstLinePlain(comment);
+		if (described) return { text: described, isDescription: true };
+		return { text: code, isDescription: false };
+	}
+	return { text: "", isDescription: false };
+}
+
+/** A drawer row's label for a bash or codemode call. */
+export function drawerRowLabel(call: DrawerRowCall): DrawerRowLabel {
+	if (call.name === "codemode") return codemodeRowLabel(call.command);
+	return bashRowLabel(call.description, call.command);
 }
 
 /** Terminal cells of plain text, one per code point. */
@@ -226,7 +282,7 @@ function codePointCells(text: string): number {
 	return Array.from(text).length;
 }
 
-/** A bash command as the drawer stores it: at most MAX_TOOL_TEXT_CHARS
+/** A bash command or codemode script as the drawer stores it: at most MAX_TOOL_TEXT_CHARS
  * UTF-16 units from its start, never ending mid surrogate pair. */
 export function capCommand(command: string): string {
 	if (command.length <= MAX_TOOL_TEXT_CHARS) return command;

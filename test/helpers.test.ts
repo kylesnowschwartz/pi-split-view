@@ -25,6 +25,8 @@ import {
 	type ThinkingPalette,
 	type TurnSpan,
 	bashRowLabel,
+	codemodeRowLabel,
+	drawerRowLabel,
 	capCommand,
 	isDrawerTool,
 	bashRowTime,
@@ -793,4 +795,41 @@ test("isDrawerTool holds the main agent's bash and codemode calls only", () => {
 	const row = (toolName: string) => ({ constructor: { name: "ToolExecutionComponent" }, toolName });
 	assert.equal(keepsInResponseOnly(row("codemode")), false);
 	assert.equal(keepsInResponseOnly(row("read")), true);
+});
+
+test("codemodeRowLabel skips the options line and prefers a leading comment", () => {
+	const options = '// @options: {"timeout_ms": 60000}';
+	assert.deepEqual(codemodeRowLabel(`${options}\n\n//  List the files\nawait tools.bash({})`), {
+		text: "List the files",
+		isDescription: true,
+	});
+	assert.deepEqual(codemodeRowLabel("/* Count lines */ const n = 1;"), {
+		text: "Count lines",
+		isDescription: true,
+	});
+	assert.deepEqual(codemodeRowLabel("/** Doc\n * more */"), { text: "Doc", isDescription: true });
+	assert.deepEqual(codemodeRowLabel(`${options}\n\tconst a = 1;\n// later`), {
+		text: "const a = 1;",
+		isDescription: false,
+	});
+	assert.deepEqual(codemodeRowLabel("//\nconst b = 2;"), { text: "//", isDescription: false });
+	assert.deepEqual(codemodeRowLabel(""), { text: "", isDescription: false });
+	assert.deepEqual(drawerRowLabel({ name: "codemode", description: "ignored", command: "x()" }), {
+		text: "x()",
+		isDescription: false,
+	});
+	assert.deepEqual(drawerRowLabel({ name: "bash", description: "Desc", command: "ls" }), {
+		text: "Desc",
+		isDescription: true,
+	});
+});
+
+test("a 50,000 character codemode script is capped and its label cut fast", () => {
+	const script = "const s = '" + "x".repeat(50_000) + "';\n".repeat(2);
+	const started = performance.now();
+	const label = fitToCells(codemodeRowLabel(capCommand(script)).text, 80);
+	const elapsed = performance.now() - started;
+	assert.equal(Array.from(label).length, 80);
+	assert.ok(label.startsWith("const s = 'x"));
+	assert.ok(elapsed < 50, `took ${elapsed}ms`);
 });

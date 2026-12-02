@@ -1,7 +1,7 @@
-import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
+import { highlightCode, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
 import type { Highlighter, Theme as LumisTheme } from "@lumis-sh/lumis";
 import type { TerminalFormatter, TerminalOptions } from "@lumis-sh/lumis/formatters";
-import { bashRowLabel, fitToCells } from "./helpers.ts";
+import { drawerRowLabel, fitToCells, type DrawerRowCall } from "./helpers.ts";
 
 // ─── ANSI utilities ───────────────────────────────────────────────────────────
 
@@ -326,21 +326,27 @@ export function highlightBashCommand(
 	return highlightBashFallback(cmd, theme, lightTheme);
 }
 
+/** One line of JavaScript in pi's code colours. */
+export function highlightJavaScriptLine(line: string): string {
+	if (!line) return "";
+	return highlightCode(line, "javascript")[0] ?? line;
+}
+
 /**
- * A drawer row's label cut to `cells` cells: the call's description as plain
- * text, or, without one, the command's first line with bash highlighting.
+ * A drawer row's label cut to `cells` cells: a description as plain text,
+ * or a line of the call's code with bash or JavaScript colours.
  */
-export function styleBashRowLabel(
-	description: string | undefined,
-	command: string,
+export function styleDrawerRowLabel(
+	call: DrawerRowCall,
 	cells: number,
 	theme?: Theme,
 	lightTheme = false,
 	measure?: (text: string) => number,
 ): string {
-	const label = bashRowLabel(description, command);
+	const label = drawerRowLabel(call);
 	const fitted = fitToCells(label.text, cells, measure);
 	if (!fitted || label.isDescription) return fitted;
+	if (call.name === "codemode") return highlightJavaScriptLine(fitted);
 	return highlightBashCommand(fitted, theme, lightTheme);
 }
 

@@ -109,7 +109,7 @@ import {
 import {
 	initToolHighlighter,
 	highlightBashCommand,
-	styleBashRowLabel,
+	styleDrawerRowLabel,
 	highlightCliOutputLine,
 	isLightTheme,
 } from "./tool-highlighter.ts";
@@ -134,7 +134,7 @@ import {
 	appendStreamTail,
 	capDisplayLine,
 	capToolText,
-	bashRowLabel,
+	drawerRowLabel,
 	bashRowTime,
 	capCommand,
 	fitToCells,
@@ -561,7 +561,8 @@ interface ToolEntry {
 	id: string;
 	name: string;
 	args: string;
-	/** The call's `command` argument. */
+	/** The call's code: the bash `command` argument or the codemode `code`
+	 * argument (the script). */
 	command: string;
 	/** The call's `description` argument: what the command does. */
 	description?: string;
@@ -681,6 +682,12 @@ function setToolOutput(e: ToolEntry, text: string): void {
 	e.outputLines = nonBlank;
 }
 
+/** The code a drawer call runs: a bash command or a codemode script. */
+function callCode(name: string, args: any): string {
+	const code = name === "codemode" ? args?.code : args?.command;
+	return typeof code === "string" ? code : "";
+}
+
 /** SV-17: ingest one tool call through the SAME path for live events and
  * branch reconstruction (resume / session_tree), so the bounded buffer,
  * the newest-first display and the MAX_TOOLS eviction (oldest shifted out)
@@ -691,7 +698,7 @@ function ingestToolCall(id: string, name: string, args: any, startedAt?: number)
 		id,
 		name,
 		args: argsJson(args),
-		command: typeof args?.command === "string" ? capCommand(args.command) : "",
+		command: capCommand(callCode(name, args)),
 		description: typeof args?.description === "string" ? args.description : undefined,
 		output: "",
 		active: true,
@@ -757,7 +764,7 @@ function toolHeaderRow(th: Theme, e: ToolEntry, textWidth: number): string {
 	}
 	const prefix = `${mark} ${name}${dur}`;
 	const room = textWidth - visibleWidth(prefix) - 1;
-	const label = bashRowLabel(e.description, e.command);
+	const label = drawerRowLabel(e);
 	const text = room >= 8 ? fitToCells(label.text, room, visibleWidth) : "";
 	return text ? `${prefix} ${th.fg("muted", text)}` : prefix;
 }
@@ -1907,9 +1914,9 @@ class RichToolsBody implements Component {
 		}
 	}
 
-	/** A row's line: caret, status mark, bash icon, time padded to
-	 * `timeCells`, then the description (plain) or the command's first line
-	 * (highlighted), cut to the width with a final `…`. */
+	/** A row's line: caret, status mark, tool icon, time padded to
+	 * `timeCells`, then the description (plain) or a line of the command or
+	 * script (highlighted), cut to the width with a final `…`. */
 	private formatHeader(
 		e: ToolEntry,
 		expanded: boolean,
@@ -1930,9 +1937,8 @@ class RichToolsBody implements Component {
 		const timePart = time ? `${th.fg("muted", time)}  ` : "";
 		const prefix = `${caret} ${mark} ${icon}  ${timePart}`;
 		const room = innerWidth - visibleWidth(prefix);
-		const label = styleBashRowLabel(
-			e.description,
-			e.command,
+		const label = styleDrawerRowLabel(
+			e,
 			room,
 			th,
 			isLightTheme(th),

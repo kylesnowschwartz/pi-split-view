@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import { initTheme, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
 	initToolHighlighter,
 	isTreeSitterReady,
 	highlightBashCommand,
-	styleBashRowLabel,
+	styleDrawerRowLabel,
 	highlightCliOutputLine,
 	highlightCliOutput,
 	isLightTheme,
@@ -192,14 +192,30 @@ test("highlightCliOutputLine: node:test, tsc, git --stat, lossless round-trip & 
 	assert.equal(highlightCliOutputLine(preColored, theme), preColored);
 });
 
-test("styleBashRowLabel colours the command fallback and leaves a description plain", () => {
+test("styleDrawerRowLabel colours the command fallback and leaves a description plain", () => {
 	const theme = makeMockTheme("dark");
 	const command = "echo hi; ls -la | head -3";
 	for (const description of [undefined, "", null as unknown as undefined]) {
-		const styled = styleBashRowLabel(description, command, 80, theme, false);
+		const styled = styleDrawerRowLabel({ name: "bash", description, command }, 80, theme, false);
 		assert.ok(/\x1b\[[0-9;]*m/.test(styled), "fallback label carries ANSI colour codes");
 		assert.equal(stripAnsi(styled), command);
 	}
-	assert.equal(styleBashRowLabel("List files", command, 80, theme, false), "List files");
-	assert.equal(stripAnsi(styleBashRowLabel(undefined, command, 10, theme, false)), "echo hi;…");
+	assert.equal(styleDrawerRowLabel({ name: "bash", description: "List files", command }, 80, theme, false), "List files");
+	assert.equal(stripAnsi(styleDrawerRowLabel({ name: "bash", command }, 10, theme, false)), "echo hi;…");
+});
+
+test("styleDrawerRowLabel colours a codemode code line as JavaScript and leaves a comment plain", () => {
+	initTheme("dark");
+	const theme = makeMockTheme("dark");
+	const code = 'const out = await tools.bash({ command: "ls" });';
+	const styled = styleDrawerRowLabel({ name: "codemode", command: code }, 80, theme, false);
+	assert.ok(/\x1b\[[0-9;]*m/.test(styled), "code label carries ANSI colour codes");
+	assert.equal(stripAnsi(styled), code);
+	const described = styleDrawerRowLabel(
+		{ name: "codemode", command: "// List the files\n" + code },
+		80,
+		theme,
+		false,
+	);
+	assert.equal(described, "List the files");
 });
