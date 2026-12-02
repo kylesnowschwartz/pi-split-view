@@ -29,6 +29,12 @@ import {
 	visibleTurnsInViewport,
 	type ThinkingPalette,
 	type TurnSpan,
+	bashRowLabel,
+	bashRowTime,
+	durationText,
+	firstLinePlain,
+	fitToCells,
+	padTime,
 } from "../helpers.ts";
 import { normalizeConfig } from "../ui-panels-config.ts";
 
@@ -820,3 +826,55 @@ test("normalizeConfig handles toolsScope strictly with default visible", () => {
 
 
 
+
+test("durationText: tenths under 10s, whole seconds under a minute, minutes past it", () => {
+	assert.equal(durationText(400), "0.4s");
+	assert.equal(durationText(9_999), "9.9s");
+	assert.equal(durationText(12_300), "12s");
+	assert.equal(durationText(65_000), "1m05s");
+	assert.equal(durationText(-5), "0.0s");
+});
+
+test("bashRowTime: live seconds while running, duration when ended, empty when unknown", () => {
+	assert.equal(bashRowTime({ active: true, startedAt: 1_000 }, 8_900), "7s");
+	assert.equal(bashRowTime({ active: true, startedAt: 1_000 }, 1_200), "0s");
+	assert.equal(bashRowTime({ active: false, startedAt: 0, endedAt: 400 }, 9_999), "0.4s");
+	assert.equal(bashRowTime({ active: false, startedAt: 0, endedAt: 65_000 }, 0), "1m05s");
+	assert.equal(bashRowTime({ active: false }, 0), "");
+	assert.equal(bashRowTime({ active: false, startedAt: 0 }, 0), "");
+});
+
+test("firstLinePlain keeps the first non-blank line without control characters", () => {
+	assert.equal(firstLinePlain("\n  ls -la\ncat x"), "ls -la");
+	assert.equal(firstLinePlain("a\tb\x1b\x07c"), "a bc");
+	assert.equal(firstLinePlain(""), "");
+});
+
+test("bashRowLabel prefers the description and falls back to the command", () => {
+	assert.deepEqual(bashRowLabel("List files\nmore", "ls"), {
+		text: "List files",
+		isDescription: true,
+	});
+	assert.deepEqual(bashRowLabel("  ", "git status\ngit log"), {
+		text: "git status",
+		isDescription: false,
+	});
+	assert.deepEqual(bashRowLabel(undefined, "npm test"), {
+		text: "npm test",
+		isDescription: false,
+	});
+});
+
+test("fitToCells cuts with a final ellipsis only when the text overflows", () => {
+	assert.equal(fitToCells("hello", 5), "hello");
+	assert.equal(fitToCells("hello world", 6), "hello…");
+	assert.equal(fitToCells("hello", 1), "…");
+	assert.equal(fitToCells("hello", 0), "");
+	assert.equal(fitToCells("ab", 1, (t) => t.length * 2), "…");
+});
+
+test("padTime pads to the widest time so labels line up", () => {
+	assert.equal(padTime("0.4s", 5), "0.4s ");
+	assert.equal(padTime("1m05s", 5), "1m05s");
+	assert.equal(padTime("", 3), "   ");
+});

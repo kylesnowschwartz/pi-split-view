@@ -138,7 +138,11 @@ import {
 	appendStreamTail,
 	capDisplayLine,
 	capToolText,
+	bashRowLabel,
+	bashRowTime,
+	fitToCells,
 	formatDuration,
+	padTime,
 	formatToolArgSummary,
 	isDrawerTool,
 	isInternalNotificationText,
@@ -569,6 +573,8 @@ interface ToolEntry {
 	id: string;
 	name: string;
 	args: string;
+	/** The call's `command` argument. */
+	command: string;
 	/** The call's `description` argument: what the command does. */
 	description?: string;
 	output: string;
@@ -706,6 +712,7 @@ function ingestToolCall(id: string, name: string, args: any, startedAt?: number)
 		id,
 		name,
 		args: argsJson(args),
+		command: typeof args?.command === "string" ? args.command : "",
 		description: typeof args?.description === "string" ? args.description : undefined,
 		output: "",
 		active: true,
@@ -1893,6 +1900,12 @@ class RichToolsBody implements Component {
 			} else {
 				const liveComps = findLiveToolComponents();
 				const showTurnHeaders = activeTurns !== null && activeTurns.length > 1;
+				const now = Date.now();
+				let timeCells = 0;
+				for (const id of filteredIds) {
+					const entry = toolsBy.get(id);
+					if (entry) timeCells = Math.max(timeCells, bashRowTime(entry, now).length);
+				}
 				let lastRenderedTurn = -1;
 				for (const id of filteredIds) {
 					const entry = toolsBy.get(id);
@@ -1915,7 +1928,7 @@ class RichToolsBody implements Component {
 					);
 					const cardStartRow = rows.length;
 					headerRows.set(cardStartRow, entry.id);
-					emitLine(this.formatHeader(entry, expanded, innerWidth));
+					emitLine(this.formatHeader(entry, expanded, innerWidth, timeCells, now));
 
 					if (!expanded) continue;
 
@@ -2035,7 +2048,16 @@ class RichToolsBody implements Component {
 		}
 	}
 
-	private formatHeader(e: ToolEntry, expanded: boolean, innerWidth: number): string {
+	/** A row's line: caret, status mark, bash icon, time padded to
+	 * `timeCells`, then the description (plain) or the command's first line
+	 * (highlighted), cut to the width with a final `…`. */
+	private formatHeader(
+		e: ToolEntry,
+		expanded: boolean,
+		innerWidth: number,
+		timeCells: number,
+		now: number,
+	): string {
 		const th = this.theme;
 		const caret = th.fg("muted", expanded ? "▾" : "▸");
 		const mark = e.active
@@ -2044,28 +2066,17 @@ class RichToolsBody implements Component {
 				? th.fg("error", "✗")
 				: th.fg("success", "✓");
 		const hud = toolHudBadge(e.name, isLightTheme(th));
-		const iconStr = `${hud.ansiColor}${hud.icon}\x1b[0m`;
-		const nameStr = hud.showName ? ` ${th.fg("toolTitle", th.bold(e.name))}` : "";
-		let dur = "";
-		if (e.startedAt !== undefined) {
-			if (e.endedAt !== undefined)
-				dur = th.fg("muted", ` ${formatDuration(e.endedAt - e.startedAt)}`);
-			else if (e.active && Date.now() - e.startedAt >= 1000)
-				dur = th.fg("muted", ` ${formatDuration(Date.now() - e.startedAt, true)}`);
-		}
-		const prefix = `${caret} ${mark} ${iconStr}${nameStr}${dur}`;
-		const room = innerWidth - visibleWidth(prefix) - 1;
-		const summary = room >= 4 ? formatToolArgSummary(e.name, e.args, room) : "";
-		if (!summary) return prefix;
-		if (e.name.toLowerCase() === "bash") {
-			const highlighted = highlightBashCommand(summary, th, isLightTheme(th));
-			const clipped =
-				visibleWidth(highlighted) > room
-					? truncateToWidth(highlighted, room)
-					: highlighted;
-			return `${prefix} ${clipped}`;
-		}
-		return `${prefix} ${th.fg("muted", summary)}`;
+		const icon = `${hud.ansiColor}${hud.icon}\x1b[0m`;
+		const time = padTime(bashRowTime(e, now), timeCells);
+		const timePart = time ? `${th.fg("muted", time)}  ` : "";
+		const prefix = `${caret} ${mark} ${icon}  ${timePart}`;
+		const room = innerWidth - visibleWidth(prefix);
+		const label = bashRowLabel(e.description, e.command);
+		const fitted = fitToCells(label.text, room, visibleWidth);
+		if (!fitted) return prefix.trimEnd();
+		return label.isDescription
+			? prefix + fitted
+			: prefix + highlightBashCommand(fitted, th, isLightTheme(th));
 	}
 
 	private renderRichBashBody(
@@ -2077,22 +2088,7 @@ class RichToolsBody implements Component {
 		const th = this.theme;
 		const isLight = isLightTheme(th);
 		const bodyWidth = Math.max(8, innerWidth - 2);
-		let cmd = "";
-		if (entry.args) {
-			try {
-				const parsed = JSON.parse(entry.args);
-				if (
-					parsed &&
-					typeof parsed === "object" &&
-					!Array.isArray(parsed) &&
-					typeof (parsed as Record<string, unknown>).command === "string"
-				) {
-					cmd = ((parsed as Record<string, unknown>).command as string).trim();
-				}
-			} catch {
-				/* ignore malformed args */
-			}
-		}
+		const cmd = entry.command.trim();
 
 		let emittedAny = false;
 		if (cmd) {

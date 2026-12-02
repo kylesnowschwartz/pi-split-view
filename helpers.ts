@@ -189,6 +189,80 @@ export function isDrawerTool(toolName: unknown): boolean {
 	return toolName === DRAWER_TOOL_NAME;
 }
 
+/** `0.4s` under ten seconds, `12s` under a minute, `1m05s` past it. */
+export function durationText(ms: number): string {
+	const t = Math.max(0, ms);
+	if (t < 10_000) return `${(Math.floor(t / 100) / 10).toFixed(1)}s`;
+	const seconds = Math.floor(t / 1000);
+	if (seconds < 60) return `${seconds}s`;
+	return `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+/** What a drawer row reads to show its time. */
+export interface BashRowTiming {
+	active: boolean;
+	startedAt?: number;
+	endedAt?: number;
+}
+
+/** A drawer row's time: whole seconds so far while running (`7s`), the
+ * duration once ended, empty when the start is unknown (resumed history). */
+export function bashRowTime(call: BashRowTiming, now: number): string {
+	if (call.startedAt === undefined) return "";
+	if (call.active) return `${Math.max(0, Math.floor((now - call.startedAt) / 1000))}s`;
+	if (call.endedAt === undefined) return "";
+	return durationText(call.endedAt - call.startedAt);
+}
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/** The first non-blank line of `text`, tabs as spaces, control characters
+ * (escape sequences included) removed, outer whitespace trimmed. */
+export function firstLinePlain(text: string): string {
+	for (const line of text.split(/\r?\n/)) {
+		const plain = line.replace(/\t/g, " ").replace(CONTROL_CHARS_RE, "").trim();
+		if (plain) return plain;
+	}
+	return "";
+}
+
+/** A drawer row's label: the call's description when it has one, else the
+ * first line of the command. */
+export interface BashRowLabel {
+	text: string;
+	isDescription: boolean;
+}
+
+export function bashRowLabel(description: string | undefined, command: string): BashRowLabel {
+	const described = firstLinePlain(description ?? "");
+	if (described) return { text: described, isDescription: true };
+	return { text: firstLinePlain(command), isDescription: false };
+}
+
+/** Terminal cells of plain text, one per code point. */
+function codePointCells(text: string): number {
+	return Array.from(text).length;
+}
+
+/** `text` cut to `cells` cells, ending in `…` when cut. */
+export function fitToCells(
+	text: string,
+	cells: number,
+	measure: (text: string) => number = codePointCells,
+): string {
+	if (cells <= 0) return "";
+	if (measure(text) <= cells) return text;
+	const chars = Array.from(text);
+	while (chars.length > 0 && measure(chars.join("")) + 1 > cells) chars.pop();
+	return `${chars.join("").trimEnd()}…`;
+}
+
+/** `time` padded with spaces to `cells` cells, so every row's label starts
+ * at one column. */
+export function padTime(time: string, cells: number): string {
+	return time + " ".repeat(Math.max(0, cells - codePointCells(time)));
+}
+
 /** As much of a pi transcript component as `keepsInResponseOnly` reads. */
 export interface TranscriptChild {
 	constructor: { name: string };
