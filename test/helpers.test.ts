@@ -26,6 +26,8 @@ import {
 	type TurnSpan,
 	bashRowLabel,
 	codemodeRowLabel,
+	scriptOutput,
+	scriptToolCalls,
 	drawerRowLabel,
 	capCommand,
 	isDrawerTool,
@@ -832,4 +834,27 @@ test("a 50,000 character codemode script is capped and its label cut fast", () =
 	assert.equal(Array.from(label).length, 80);
 	assert.ok(label.startsWith("const s = 'x"));
 	assert.ok(elapsed < 50, `took ${elapsed}ms`);
+});
+
+test("scriptOutput drops the codemode result header", () => {
+	assert.equal(scriptOutput("Script completed\nWall time 0.3 seconds\nOutput:\nhello\n"), "hello\n");
+	assert.equal(scriptOutput("Script failed\nWall time 1.0 seconds\nOutput:\nScript error:\nboom"), "Script error:\nboom");
+	assert.equal(scriptOutput("plain text"), "plain text");
+});
+
+test("scriptToolCalls reads the call list and ignores malformed entries", () => {
+	assert.deepEqual(scriptToolCalls(undefined), []);
+	assert.deepEqual(
+		scriptToolCalls({
+			calls: [
+				{ id: "a/1", name: "bash", args: '{"command":"ls"}', status: "ok", durationMs: 12 },
+				{ id: "a/2", name: "read", args: "{}", status: "error", error: "nope" },
+				{ id: "a/3" },
+			],
+		}),
+		[
+			{ name: "bash", args: '{"command":"ls"}', status: "ok", durationMs: 12, error: undefined },
+			{ name: "read", args: "{}", status: "error", durationMs: undefined, error: "nope" },
+		],
+	);
 });

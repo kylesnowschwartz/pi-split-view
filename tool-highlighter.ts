@@ -326,10 +326,10 @@ export function highlightBashCommand(
 	return highlightBashFallback(cmd, theme, lightTheme);
 }
 
-/** One line of JavaScript in pi's code colours. */
-export function highlightJavaScriptLine(line: string): string {
-	if (!line) return "";
-	return highlightCode(line, "javascript")[0] ?? line;
+/** JavaScript in pi's code colours, one string per line. */
+export function highlightJavaScript(code: string): string[] {
+	if (!code) return [];
+	return highlightCode(code, "javascript");
 }
 
 /**
@@ -346,7 +346,7 @@ export function styleDrawerRowLabel(
 	const label = drawerRowLabel(call);
 	const fitted = fitToCells(label.text, cells, measure);
 	if (!fitted || label.isDescription) return fitted;
-	if (call.name === "codemode") return highlightJavaScriptLine(fitted);
+	if (call.name === "codemode") return highlightJavaScript(fitted)[0] ?? fitted;
 	return highlightBashCommand(fitted, theme, lightTheme);
 }
 

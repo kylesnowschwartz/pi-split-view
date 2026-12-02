@@ -110,6 +110,7 @@ import {
 	initToolHighlighter,
 	highlightBashCommand,
 	styleDrawerRowLabel,
+	highlightJavaScript,
 	highlightCliOutputLine,
 	isLightTheme,
 } from "./tool-highlighter.ts";
@@ -135,9 +136,14 @@ import {
 	capDisplayLine,
 	capToolText,
 	drawerRowLabel,
+	scriptOutput,
+	scriptToolCalls,
+	type ScriptToolCall,
 	bashRowTime,
 	capCommand,
 	fitToCells,
+	durationText,
+	firstLinePlain,
 	formatDuration,
 	padTime,
 	isDrawerTool,
@@ -585,6 +591,8 @@ interface ToolEntry {
 	 * 20-line window. Kept while the tool runs and, after it ends, only for
 	 * the pinned live tool; dropped otherwise. */
 	liveText?: string;
+	/** The tool calls a codemode script made, from its latest result. */
+	scriptCalls?: ScriptToolCall[];
 }
 const toolsBy = new Map<string, ToolEntry>();
 const toolOrder: string[] = [];
@@ -723,7 +731,12 @@ function ingestToolResult(id: string, result: any, isError: boolean, endedAt?: n
 	const e = toolsBy.get(id);
 	if (!e) return;
 	if (endedAt !== undefined && e.startedAt !== undefined) e.endedAt = endedAt;
-	const text = resultText(result);
+	let text = resultText(result);
+	if (e.name === "codemode") {
+		text = scriptOutput(text);
+		const calls = scriptToolCalls(result?.details);
+		if (calls.length > 0) e.scriptCalls = calls;
+	}
 	if (text) setToolOutput(e, text);
 	e.active = false;
 	e.isError = isError;
@@ -1959,7 +1972,16 @@ class RichToolsBody implements Component {
 		const cmd = entry.command.trim();
 
 		let emittedAny = false;
-		if (cmd) {
+		if (cmd && entry.name === "codemode") {
+			const codeWidth = Math.max(8, bodyWidth - 2);
+			for (const styled of highlightJavaScript(cmd)) {
+				for (const w of wrapTextWithAnsi(styled, codeWidth)) emitLine(`    ${w}`);
+			}
+			for (const call of entry.scriptCalls ?? []) {
+				this.emitScriptCall(call, bodyWidth, emitLine);
+			}
+			emittedAny = true;
+		} else if (cmd) {
 			const cmdLines = cmd.split(/\r?\n/);
 			const promptPrefix = th.fg("accent", "$ ");
 			const cmdWidth = Math.max(8, bodyWidth - 2);
@@ -1997,6 +2019,33 @@ class RichToolsBody implements Component {
 
 		if (!emittedAny && entry.active) {
 			emitLine(th.fg("dim", "  …"));
+		}
+	}
+
+	/** One tool call of a codemode script: status mark, tool name, arguments
+	 * cut to the width, duration, and the error text under a failed call. */
+	private emitScriptCall(
+		call: ScriptToolCall,
+		bodyWidth: number,
+		emitLine: (content: string) => void,
+	): void {
+		const th = this.theme;
+		const mark =
+			call.status === "running"
+				? th.fg("warning", "⟳")
+				: call.status === "ok"
+					? th.fg("success", "✓")
+					: call.status === "error"
+						? th.fg("error", "✗")
+						: th.fg("muted", "⊘");
+		const prefix = `  ${mark} ${th.fg("accent", call.name)} `;
+		const time = call.durationMs === undefined ? "" : ` ${durationText(call.durationMs)}`;
+		const room = bodyWidth - visibleWidth(prefix) - visibleWidth(time);
+		const args = room > 0 ? fitToCells(firstLinePlain(call.args), room, visibleWidth) : "";
+		emitLine(`${prefix}${th.fg("muted", args)}${th.fg("dim", time)}`);
+		if (call.status === "error" && call.error) {
+			for (const w of wrapTextWithAnsi(th.fg("error", call.error), Math.max(8, bodyWidth - 4)))
+				emitLine(`    ${w}`);
 		}
 	}
 
@@ -2890,7 +2939,12 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("tool_execution_update", (event) => {
 		const e = toolsBy.get(event.toolCallId);
-		if (e) {
+		if (e?.name === "codemode") {
+			// A running script reports its tool calls, not output.
+			const calls = scriptToolCalls((event as any).partialResult?.details);
+			if (calls.length > 0) e.scriptCalls = calls;
+			markToolsDirty();
+		} else if (e) {
 			// First partial result ⇒ the tool streams via onUpdate: it is a
 			// candidate for the panel's live-output mode (bottom-frame [▶]).
 			// The raw (capped) snapshot feeds the live view directly; it costs
@@ -2913,7 +2967,9 @@ export default function (pi: ExtensionAPI) {
 		const e = toolsBy.get(event.toolCallId);
 		if (e?.streaming) {
 			if (e.id === liveToolId) {
-				const final = resultText((event as any).result);
+				const final = e.name === "codemode"
+					? scriptOutput(resultText((event as any).result))
+					: resultText((event as any).result);
 				if (final) e.liveText = final;
 			} else delete e.liveText;
 		}

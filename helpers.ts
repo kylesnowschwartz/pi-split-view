@@ -277,6 +277,45 @@ export function drawerRowLabel(call: DrawerRowCall): DrawerRowLabel {
 	return bashRowLabel(call.description, call.command);
 }
 
+/** One tool call a codemode script made, as its row lists it. */
+export interface ScriptToolCall {
+	name: string;
+	/** Compact JSON of the arguments. */
+	args: string;
+	status: "running" | "ok" | "error" | "cancelled";
+	durationMs?: number;
+	error?: string;
+}
+
+const SCRIPT_CALL_STATUSES = new Set(["running", "ok", "error", "cancelled"]);
+
+/** The tool calls a codemode result's `details` lists, in call order; empty
+ * when it lists none. */
+export function scriptToolCalls(details: unknown): ScriptToolCall[] {
+	const calls = (details as { calls?: unknown } | undefined)?.calls;
+	if (!Array.isArray(calls)) return [];
+	const out: ScriptToolCall[] = [];
+	for (const c of calls) {
+		if (!c || typeof c.name !== "string") continue;
+		out.push({
+			name: c.name,
+			args: typeof c.args === "string" ? c.args : "",
+			status: SCRIPT_CALL_STATUSES.has(c.status) ? c.status : "running",
+			durationMs: typeof c.durationMs === "number" ? c.durationMs : undefined,
+			error: typeof c.error === "string" && c.error ? c.error : undefined,
+		});
+	}
+	return out;
+}
+
+const SCRIPT_RESULT_HEADER_RE = /^Script (?:completed|failed)\r?\nWall time [^\n]*\r?\nOutput:\r?\n?/;
+
+/** A codemode result's text without its "Script completed|failed", wall
+ * time and "Output:" header lines. */
+export function scriptOutput(text: string): string {
+	return text.replace(SCRIPT_RESULT_HEADER_RE, "");
+}
+
 /** Terminal cells of plain text, one per code point. */
 function codePointCells(text: string): number {
 	return Array.from(text).length;
