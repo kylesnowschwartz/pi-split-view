@@ -690,6 +690,10 @@ function setToolOutput(e: ToolEntry, text: string): void {
 	e.outputLines = nonBlank;
 }
 
+/** Asks for the comment a codemode row uses as its label. */
+const CODEMODE_LABEL_GUIDELINE =
+	"Start each codemode script with a one-line `//` comment that says what the script does, after the `// @options:` line when there is one.";
+
 /** The code a drawer call runs: a bash command or a codemode script. */
 function callCode(name: string, args: any): string {
 	const code = name === "codemode" ? args?.code : args?.command;
@@ -2919,6 +2923,13 @@ export default function (pi: ExtensionAPI) {
 	// compared against a current state, and a changed file selection goes to
 	// the model as a hidden message. The visible prompt stays as typed.
 	pi.on("before_agent_start", (event) => {
+		// Pi lists a tool's guidelines only while that tool is active, so this
+		// rule reaches the model only in sessions with codemode on.
+		const guidelines = event.systemPromptOptions?.toolGuidelines;
+		if (guidelines) {
+			const codemode = (guidelines.codemode ??= []);
+			if (!codemode.includes(CODEMODE_LABEL_GUIDELINE)) codemode.push(CODEMODE_LABEL_GUIDELINE);
+		}
 		fileTree.promptStart();
 		if (event.messageType !== "user" || !anyPanelActive()) return;
 		const message = fileTree.selectionMessage();
