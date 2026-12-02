@@ -3,7 +3,7 @@
 A [pi coding agent](https://github.com/earendil-works/pi-coding-agent) TUI extension that
 lays the main window out as one column: Messages on top, pi's editor below it, and two
 collapsible drawers at the bottom of the screen, one for the model's thinking and one for
-its tool calls.
+its `bash` commands.
 
 ```
  Think step by step about 17*23, then run one bash command.
@@ -17,7 +17,7 @@ its tool calls.
  1.5%/1.0M (auto)                                   (anthropic) model • low
 ╭▸ Thinking (1 block · Turn 1/1) ──────────────────────────────────[↗][▸]╮
 ╭▾ Tool Usage (1 done · bash) ─────────────────────────────────────[↗][▾]╮
-│ ▾ ✓ bash 0.0s echo hello-from-qa                                       │
+│ ▾ ✓ 󰯠  0.0s  Print a greeting                                          │
 │┃  $ echo hello-from-qa                                                 │
 │┃  hello-from-qa                                                        │
 │                                                                        │
@@ -41,14 +41,20 @@ The Thinking drawer above is collapsed to its one-row bar; the Tool Usage drawer
   questions, locally or refined by a fast model. `/split-thinking-scope turn` keeps the
   current turn only. Scrolling away from the end holds the position while new reasoning
   streams in.
-- **Tool Usage drawer** — one card per tool call with status, duration (a live elapsed
-  counter while it runs) and an argument summary. An expanded card reuses pi's own tool
-  rendering: syntax-highlighted code, coloured diffs, custom tool renderers and inline
-  images. Click a card header to expand or collapse it; `/split-tools-expand` sets all
-  cards at once. History is rebuilt from the session on resume, branch switch and
-  compaction.
-- **Live tool output** — while a tool that streams partial output runs (for example
-  `bash`), a `[▶]` button appears at the right end of the open drawer's bottom frame. It
+- **Tool Usage drawer** — one card per `bash` call of the main agent. Every other tool
+  call (read, edit, write and the rest) stays in Messages as pi draws it. A closed card
+  reads caret (`▸` closed, `▾` open), status mark, bash icon, time, then a label. The
+  time counts whole seconds while the command runs (`7s`) and reads `0.4s`, `12s` or
+  `1m05s` once it ends; every time is padded to the widest one in view so the labels
+  line up. The label is the call's description, or, when there is none, the command's
+  first line with shell highlighting; it is cut to the width with a final `…`. An
+  expanded card shows the highlighted command and its output. Click a card header to
+  expand or collapse it; `/split-tools-expand` sets all cards at once. History is
+  rebuilt from the session on resume, branch switch and compaction.
+- **Bash description** — the extension registers pi's own `bash` tool with one more,
+  optional parameter, `description`: what the command does, in 5–10 words. Execution,
+  the other parameters, the prompt text and pi's own drawing of the call are unchanged.
+- **Live tool output** — while a `bash` command that streams output runs, a `[▶]` button appears at the right end of the open drawer's bottom frame. It
   pins the drawer to that tool's raw output stream (last 300 lines, tail-following). The
   pinned tool does not change on its own, and live mode stays on after the tool ends;
   `[◼]` leaves it. `/split-tools-live` picks among several streaming tools.
@@ -58,12 +64,11 @@ The Thinking drawer above is collapsed to its one-row bar; the Tool Usage drawer
   same from the keyboard.
 - **Zoom** — `[↗]` on a drawer expands its panel over the whole area above the editor.
   A zoomed Tool Usage panel shows every card expanded.
-- **Response-only Messages** — `/split-trim-response` swaps pi's transcript for a
-  response-only view (user and assistant text, drawn with pi's own components) with a dim
-  dashed rule between successive assistant answers (`/split-divider`). With
-  `/split-response-source transcript` it draws pi's own transcript minus tool calls
-  instead, so what other extensions draw there (markdown transformers, custom entries,
-  custom messages) renders and takes clicks.
+- **Response-only Messages** — `/split-trim-response` swaps pi's transcript for pi's
+  own transcript minus `bash` calls and assistant messages without text. Every other
+  row, non-bash tool calls included, draws as in the full transcript, so what other
+  extensions draw there (markdown transformers, custom entries, custom messages)
+  renders and takes clicks.
 - **File tree pane** — a right column at full height shows the session's working
   directory as a tree, with the drawers view to its left. Folders list on first open;
   `.git` is left out, and `node_modules`, `target`, `.venv`, `__pycache__`, `dist` and
@@ -88,7 +93,7 @@ File tree row states:
 
 | Row | Meaning |
 | --- | --- |
-| `▌` bar, bold name with a moving light band | a tool call touches the row: the band moves while the call runs and for 3 seconds after it ends; a running row also shows the icon of the call's Tool Usage card |
+| `▌` bar, bold name with a moving light band | a tool call touches the row: the band moves while the call runs and for 3 seconds after it ends; a running row also shows the icon of the call's tool |
 | `▌` bar, bold purple name | a `read`, `grep`, `find` or `ls` call touched the row in the last 12 seconds |
 | `▌` bar, bold orange name | an `edit` or `write` call touched the row in the last 12 seconds |
 | `▌` bar, bold green name | a `bash` call that ended in the last 12 seconds changed the file (its git status, line counts or modification time differ from before the call) |
@@ -142,9 +147,7 @@ The drawers and the file tree need pi's fullscreen mode (`"tuiMode": "fullscreen
 | `/split-tools-expand [all\|collapse\|auto]` | expand all tool cards, collapse all, or auto (running tools expanded); no argument cycles |
 | `/split-tools-live [off]` | live output of a streaming tool: pins the newest one, or opens a picker when there is a choice; `off` returns to all tools |
 | `/split-turn [prev\|next\|live\|all\|<N>]` | page Thinking and Tool Usage by turn; no argument reports the current turn |
-| `/split-trim-response [on\|off]` | Messages: full transcript ↔ response-only view |
-| `/split-response-source [messages\|transcript]` | response-only content: `messages` = user + assistant text (default), `transcript` = pi's transcript minus tool calls, with other extensions' rendering |
-| `/split-divider [rule\|space]` | response-only separator between successive answers: `rule` = dim dashed line (default), `space` = blank line |
+| `/split-trim-response [on\|off]` | Messages: full transcript ↔ transcript minus `bash` calls |
 | `/split-save` | store the current options, drawer state and file tree state as startup defaults for new windows |
 
 Start pi with `--no-split` to begin with the bare pi layout; `/split` then turns the
@@ -163,8 +166,6 @@ wrongly typed value falls back to its default, and keys not listed here are igno
 | `toolMode` | `"compact"` \| `"full"` | `"compact"` |
 | `toolsScope` | `"visible"` \| `"turn"` \| `"all"` | `"visible"` |
 | `trimResponse` | boolean | `false` |
-| `responseSource` | `"messages"` \| `"transcript"` | `"messages"` |
-| `answerDivider` | `"rule"` \| `"space"` | `"rule"` |
 | `thinkingScope` | `"session"` \| `"turn"` | `"session"` |
 | `thinkingMode` | `"compact"` \| `"full"` | `"compact"` |
 | `thinkingHudMode` | `"ai"` \| `"local"` \| `"off"` | `"ai"` |
@@ -238,7 +239,8 @@ See [CHANGELOG.md](CHANGELOG.md).
   and scroll rules, rows and the pane component; `index.ts` is its one entry
 - `ui-panels-config.ts` — validated startup-default config (`~/.pi/agent/ui-panels.json`)
 - `thinking-hud.ts` — semantic highlighting of thinking text
-- `tool-highlighter.ts` — syntax highlighting of tool commands, code and output
+- `bash-tool.ts` — pi's `bash` tool with the optional `description` parameter
+- `tool-highlighter.ts` — syntax highlighting of bash commands and their output
 - `helpers.ts` — pure helpers (truncation, caps, durations, turn spans, drawer geometry)
 - `test/` — unit tests for the helpers, the config, the HUD, the highlighter and the
   file tree

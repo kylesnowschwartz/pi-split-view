@@ -1,22 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { homedir } from "node:os";
-import * as path from "node:path";
 import {
 	appendStreamTail,
 	capDisplayLine,
 	capToolText,
 	formatDuration,
-	formatToolArgSummary,
 	isInternalNotificationText,
 	isToolExpanded,
 	keepsInResponseOnly,
-	lastImageBlock,
 	liveTailLines,
 	pickThinkingHeadline,
 	pickThinkingSummary,
 	selectActiveTurns,
-	stripLeadingTrailingBlankLines,
 	styleThinkingLine,
 	thoughtsSinceLastUser,
 	tokenizeThinkingLine,
@@ -134,38 +129,6 @@ test("thoughtsSinceLastUser keeps only the reasoning after the last user turn", 
 		[],
 	);
 	assert.deepEqual(thoughtsSinceLastUser([]), []);
-});
-
-test("lastImageBlock returns the last well-formed image block", () => {
-	// String content (plain-text results) has no image.
-	assert.equal(lastImageBlock("plain text"), undefined);
-	assert.equal(lastImageBlock(undefined), undefined);
-	assert.equal(lastImageBlock({}), undefined);
-	// Text-only block list.
-	assert.equal(lastImageBlock([{ type: "text", text: "hi" }]), undefined);
-	// A read-on-image result: text note + image block.
-	const readResult = [
-		{ type: "text", text: "Read image file [image/png]" },
-		{ type: "image", data: "aGk=", mimeType: "image/png" },
-	];
-	assert.deepEqual(lastImageBlock(readResult), {
-		data: "aGk=",
-		mimeType: "image/png",
-	});
-	// Malformed blocks (missing/non-string data or mimeType) are skipped.
-	assert.equal(
-		lastImageBlock([
-			{ type: "image", data: "aGk=" },
-			{ type: "image", mimeType: "image/png" },
-		]),
-		undefined,
-	);
-	// The LAST image block wins when several are present.
-	const multi = [
-		{ type: "image", data: "MQ==", mimeType: "image/png" },
-		{ type: "image", data: "Mg==", mimeType: "image/jpeg" },
-	];
-	assert.deepEqual(lastImageBlock(multi), { data: "Mg==", mimeType: "image/jpeg" });
 });
 
 test("liveTailLines keeps indentation, blanks and the newest lines", () => {
@@ -299,89 +262,6 @@ test("normalizeConfig ignores keys it does not know", () => {
 		bandHeight: 13,
 	} as any);
 	assert.deepEqual(withExtras, normalizeConfig({ toolMode: "full" }));
-});
-
-test("formatToolArgSummary formats read, edit, bash, grep, Agent, generic JSON, and non-JSON", () => {
-	const home = homedir();
-	// read: path (homedir shortened) + offset/limit
-	assert.equal(
-		formatToolArgSummary("read", JSON.stringify({ path: path.join(home, "proj/a.ts") })),
-		"~/proj/a.ts",
-	);
-	assert.equal(
-		formatToolArgSummary("read", JSON.stringify({ path: "src/app.ts", offset: 10, limit: 25 })),
-		"src/app.ts:10-34",
-	);
-	assert.equal(
-		formatToolArgSummary("read", JSON.stringify({ path: "src/app.ts", offset: 50 })),
-		"src/app.ts:50",
-	);
-	assert.equal(
-		formatToolArgSummary("read", JSON.stringify({ path: "src/app.ts", limit: 20 })),
-		"src/app.ts (limit 20)",
-	);
-	// edit & write
-	assert.equal(
-		formatToolArgSummary("edit", JSON.stringify({ path: "split-view.ts", edits: [] })),
-		"split-view.ts",
-	);
-	// bash: collapsed to one line
-	assert.equal(
-		formatToolArgSummary("bash", JSON.stringify({ command: "git status\n&& npm test" })),
-		"git status && npm test",
-	);
-	// grep / find / ls
-	assert.equal(
-		formatToolArgSummary("grep", JSON.stringify({ pattern: "RichToolsBody", path: "src/" })),
-		"RichToolsBody src/",
-	);
-	assert.equal(
-		formatToolArgSummary("grep", JSON.stringify({ pattern: "TODO" })),
-		"TODO",
-	);
-	// Agent: single description & tasks array
-	assert.equal(
-		formatToolArgSummary("Agent", JSON.stringify({ description: "Explore codebase" })),
-		"Explore codebase",
-	);
-	assert.equal(
-		formatToolArgSummary("Agent", JSON.stringify({ tasks: [{ id: 1 }, { id: 2 }, { id: 3 }] })),
-		"3 tasks",
-	);
-	assert.equal(
-		formatToolArgSummary("Agent", JSON.stringify({ tasks: [{ id: 1 }] })),
-		"1 task",
-	);
-	// Generic JSON object: key=val pairs
-	assert.equal(
-		formatToolArgSummary("custom_tool", JSON.stringify({ query: "hello", limit: 5, exact: true })),
-		"query=hello limit=5 exact=true",
-	);
-	// Empty JSON object
-	assert.equal(formatToolArgSummary("custom_tool", "{}"), "");
-	// Non-JSON string falls back to truncateInline
-	assert.equal(formatToolArgSummary("bash", "  not   valid\njson  ", 12), "not valid j…");
-});
-
-test("stripLeadingTrailingBlankLines trims blank and ANSI-only-whitespace lines", () => {
-	assert.deepEqual(
-		stripLeadingTrailingBlankLines([
-			"",
-			"   ",
-			"\x1b[32m   \x1b[0m",
-			"\x1b[1mhello\x1b[0m",
-			"",
-			"world",
-			"\x1b[0m  \t ",
-			"",
-		]),
-		["\x1b[1mhello\x1b[0m", "", "world"],
-	);
-	// All blank → empty array
-	assert.deepEqual(stripLeadingTrailingBlankLines(["", "\x1b[31m  \x1b[0m"]), []);
-	// Preserves Kitty/iTerm2 image escape lines as non-blank
-	const kitty = "\x1b_Ga=T,f=100;AAAA\x1b\\";
-	assert.deepEqual(stripLeadingTrailingBlankLines(["", kitty, ""]), [kitty]);
 });
 
 test("isToolExpanded resolves precedence: override > zoom > global > default", () => {

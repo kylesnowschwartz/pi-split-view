@@ -12,11 +12,10 @@ Notable changes to `pi-split-view`. Versioning is [SemVer](https://semver.org/).
   tool call, toggles with a click, `/split-thinking`, `/split-tools` or `/split-drawer`,
   resizes by dragging its top border, and zooms with `[↗]`. The collapsed Tool Usage bar
   carries the turn pager.
-- `responseSource` config and `/split-response-source [messages|transcript]`. With
-  `transcript`, response-only mode draws pi's own transcript components minus tool calls
-  and text-less assistant messages, instead of the response doc this extension builds. What
-  other extensions draw in the transcript (markdown transformers, custom entries, custom
-  messages) then renders and takes mouse input. The default, `messages`, is unchanged.
+- An optional `description` parameter on the `bash` tool: what the command does, in a
+  few words. The extension registers pi's own bash tool definition with this parameter
+  added; execution, the other parameters, the prompt text and pi's rendering of the call
+  are pi's own.
 
 - File tree pane: a right column that shows the session's working directory with git
   status colors and letters and `+N -N` line changes against HEAD. A row a tool
@@ -32,10 +31,19 @@ Notable changes to `pi-split-view`. Versioning is [SemVer](https://semver.org/).
 
 ### Changed
 
+- The Tool Usage drawer holds `bash` calls of the main agent only. Every other tool
+  call (read, edit, write and the rest) stays in the conversation as pi draws it.
+- Response-only mode draws pi's own transcript components minus `bash` calls and
+  text-less assistant messages. What other extensions draw in the transcript (markdown
+  transformers, custom entries, custom messages) renders and takes mouse input.
+- A closed drawer row reads caret, status mark, bash icon, time, then the call's
+  description, or the command's first line highlighted when there is no description. The
+  time counts whole seconds while the command runs and reads `0.4s`, `12s` or `1m05s`
+  once it ends; times are padded to the widest one so the labels line up.
 - The drawers view is the only layout. It is on at startup unless pi runs with
   `--no-split`, and `/split` toggles between it and the bare pi layout.
 - Config shape of `~/.pi/agent/ui-panels.json`. The keys are `toolMode`, `toolsScope`,
-  `trimResponse`, `responseSource`, `answerDivider`, `thinkingScope`, `thinkingMode`,
+  `trimResponse`, `answerDivider`, `thinkingScope`, `thinkingMode`,
   `thinkingHudMode` and a new top-level
   `drawers: { thinking: { open, height }, tools: { open, height } }`. The keys `split`,
   `thinking`, `tools`, `files`, `diff`, `slots`, `bandHeight`, `toolsWidthPct`,
@@ -59,6 +67,13 @@ Notable changes to `pi-split-view`. Versioning is [SemVer](https://semver.org/).
 - The head+tail output preview of the band's Tool Usage panel. Tool output shows in the
   tool cards.
 - The one-row file summary below the editor (`📂 53  a.ts · b.ts  +50`).
+- The response doc this extension built for response-only mode, with the `responseSource`
+  config key and `/split-response-source`. A config file that still has the key loads;
+  the key is ignored.
+- Subagent tool calls in the Tool Usage drawer.
+- Drawer card bodies for tools other than `bash`: syntax-highlighted code, coloured
+  diffs, JSON arguments, inline images and pi's own tool rows, and the Tree-sitter
+  grammars other than `bash`.
 
 ### Fixed
 

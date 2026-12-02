@@ -30,7 +30,6 @@
  *   /split-tools-view / -expand / -live    Tool Usage body options
  *   /split-turn         page Thinking and Tool Usage by turn
  *   /split-trim-response toggle panel C: pi transcript ↔ response-only view
- *   /split-divider      response-only option
  *   /split-save       persist current state as startup defaults for NEW
  *                     windows (toggles are session-local by default, so
  *                     concurrent pi windows don't clobber each other)
@@ -71,9 +70,6 @@
  */
 
 import {
-	getLanguageFromPath,
-	highlightCode,
-	renderDiff,
 	type ExtensionAPI,
 	type ExtensionContext,
 	type Theme,
@@ -114,7 +110,6 @@ import {
 	initToolHighlighter,
 	highlightBashCommand,
 	highlightCliOutputLine,
-	highlightCodeTreeSitter,
 	isLightTheme,
 } from "./tool-highlighter.ts";
 import {
@@ -143,17 +138,14 @@ import {
 	fitToCells,
 	formatDuration,
 	padTime,
-	formatToolArgSummary,
 	isDrawerTool,
 	isInternalNotificationText,
 	isToolExpanded,
 	keepsInResponseOnly,
-	lastImageBlock,
 	liveTailLines,
 	pickThinkingHeadline,
 	pickThinkingSummary,
 	selectActiveTurns,
-	stripLeadingTrailingBlankLines,
 	toolHudBadge,
 	toolsPagerButtons,
 	truncateInline,
@@ -176,10 +168,8 @@ const MAX_LINES = 400;
 // so the visible paragraph re-flows once per ~8K chars, not on every flush.
 const MAX_TAIL_CHARS = 16000;
 const MAX_TOOL_OUTPUT_LINES = 80;
-/** Max lines rendered in an expanded rich bash/read/write card when not zoomed. */
+/** Max output lines rendered in an expanded bash card when not zoomed. */
 const MAX_EXPANDED_RICH_LINES = 40;
-/** Lines of an edit's unified diff kept per tool entry (zoomed tools view). */
-const MAX_TOOL_DIFF_LINES = 150;
 // OracleSpec body window: hard cap on FINAL VISUAL rows rendered by drawer
 // panels (logical lines can wrap into many). Wrapped rows are memoized per
 // line, so only changed lines (the streaming tail) re-wrap on a flush.
@@ -254,10 +244,6 @@ function enqueueRecentThinkingLines(maxLines = 8): void {
 		enqueueThinkingAiLine(recent[i]!);
 	}
 }
-/** Response-only divider between successive assistant messages: "rule" (dim
- * dashed line) or "space" (plain blank line). Session-local; /split-divider,
- * persisted by /split-save. */
-let answerDividerMode: "rule" | "space" = "rule";
 let toolMode: ToolModeCfg = "compact";
 /** Tool panel turn scope: "visible" (auto-sync with Messages viewport),
  * "turn" (latest turn only), or "all" (all turns). Persisted by /split-save. */
@@ -582,12 +568,6 @@ interface ToolEntry {
 	isError: boolean;
 	/** 1-indexed user turn that triggered this tool call. */
 	turn: number;
-	/** Last image block of the result (e.g. `read` on an image file), so the
-	 * panel can render it inline like pi's transcript does. */
-	image?: ImageBlock;
-	/** Raw unified diff of an `edit` result (details.diff), shown in the
-	 * zoomed tools view; capped to MAX_TOOL_DIFF_LINES. */
-	diff?: string;
 	/** Wall-clock start/end (ms) of LIVE calls; absent for resumed history. */
 	startedAt?: number;
 	endedAt?: number;
@@ -693,10 +673,7 @@ function setToolOutput(e: ToolEntry, text: string): void {
 	// SV-16: cap BEFORE splitting so the split never sees unbounded text.
 	const capped = capToolText(text);
 	const lines = capped.split(/\r?\n/);
-	e.output =
-		e.name.toLowerCase() === "read"
-			? lines.slice(0, MAX_TOOL_OUTPUT_LINES).join("\n")
-			: lines.slice(-MAX_TOOL_OUTPUT_LINES).join("\n");
+	e.output = lines.slice(-MAX_TOOL_OUTPUT_LINES).join("\n");
 	let nonBlank = 0;
 	for (const l of lines) if (l.trim()) nonBlank++;
 	e.outputLines = nonBlank;
@@ -739,18 +716,6 @@ function ingestToolResult(id: string, result: any, isError: boolean, endedAt?: n
 	if (endedAt !== undefined && e.startedAt !== undefined) e.endedAt = endedAt;
 	const text = resultText(result);
 	if (text) setToolOutput(e, text);
-	// Keep the last image block so the tools panel can render it inline on
-	// terminals with image support (pi's transcript does the same via pi-tui's
-	// Image component; resultText drops non-text blocks).
-	const img = lastImageBlock(result?.content);
-	if (img) e.image = img;
-	const diff = result?.details?.diff;
-	if (typeof diff === "string" && diff) {
-		const lines = capToolText(diff).split(/\r?\n/);
-		e.diff = lines.slice(0, MAX_TOOL_DIFF_LINES).join("\n");
-		if (lines.length > MAX_TOOL_DIFF_LINES)
-			e.diff += `\n… +${lines.length - MAX_TOOL_DIFF_LINES} more diff lines`;
-	}
 	e.active = false;
 	e.isError = isError;
 	cancelPendingToolsFlush();
@@ -763,10 +728,6 @@ function ingestToolResult(id: string, result: any, isError: boolean, endedAt?: n
  * transcript feeds its ScrollView, which the TUI engine handles (image-aware
  * scrollbar, scroll cropping, placement cleanup on full repaints). */
 type BodyItem = string | { image: ImageBlock; maxRows?: number };
-
-/** Tool Usage drawer (not zoomed): inline images are thumbnails capped at
- * this many rows so they don't crowd the drawer. Zoomed: pi's default. */
-const DRAWER_IMAGE_ROWS = 6;
 
 /** Live view: at most this many of the newest raw output lines (below
  * MAX_BODY_ROWS, so wrapped long lines usually still fit the body window). */
@@ -1740,47 +1701,10 @@ class ThinkingBody implements Component {
 	}
 }
 
-/** True if a line contains a Kitty or iTerm2 inline-image escape sequence. */
-function isRawImageLine(line: string): boolean {
-	return line.includes("\x1b_G") || line.includes("\x1b]1337;File=");
-}
-
 /**
- * Locate live `ToolExecutionComponent` instances in pi's chat container,
- * keyed by `toolCallId`. Returns an empty map if the base root or chat
- * container is unavailable or has an unexpected shape.
- */
-function findLiveToolComponents(): Map<string, any> {
-	const map = new Map<string, any>();
-	const base = getBaseRoot();
-	if (!base) return map;
-	try {
-		const kids = (baseTranscriptOf(base) as any)?.child?.children;
-		const chat = Array.isArray(kids) && kids.length === 3 ? kids[2] : null;
-		const chatChildren = chat?.children;
-		if (!Array.isArray(chatChildren)) return map;
-		for (const child of chatChildren) {
-			if (
-				child?.constructor?.name === "ToolExecutionComponent" &&
-				typeof child.toolCallId === "string"
-			) {
-				map.set(child.toolCallId, child);
-			}
-		}
-	} catch {
-		/* unexpected base tree shape */
-	}
-	return map;
-}
-
-const MAX_FALLBACK_ARG_LINES = 12;
-
-/**
- * Rich tool-usage panel body: renders each tool call as a compact header row
- * with an expand/collapse caret, and when expanded reuses pi's own live
- * `ToolExecutionComponent` (syntax-highlighted code, colored diffs, custom
- * tool renderers, inline images) or falls back to highlighted JSON args,
- * diffs, and syntax-highlighted output for subagent / resumed entries.
+ * Tool Usage panel body: renders each bash call as a compact row with an
+ * expand/collapse caret; an expanded row shows the highlighted command and
+ * its output.
  */
 class RichToolsBody implements Component {
 	private cacheVersion = -1;
@@ -1800,8 +1724,6 @@ class RichToolsBody implements Component {
 	private bodyRows = new Map<number, { id: string; startRow: number }>();
 	private pendingAnchorToolId: string | null = null;
 	private static readonly MAX_CACHED_WIDTHS = 4;
-	private imageCache = new Map<string, Image>();
-	private static readonly MAX_CACHED_IMAGES = 8;
 
 	constructor(
 		private theme: Theme,
@@ -1851,10 +1773,6 @@ class RichToolsBody implements Component {
 		const bodyRows = new Map<number, { id: string; startRow: number }>();
 
 		const emitLine = (content: string) => {
-			if (isRawImageLine(content)) {
-				rows.push(content);
-				return;
-			}
 			const clipped =
 				visibleWidth(content) > innerWidth
 					? truncateToWidth(content, innerWidth)
@@ -1898,7 +1816,6 @@ class RichToolsBody implements Component {
 							: "this turn";
 				emitLine(th.fg("dim", `No tools in ${turnDesc} (click ◀/▶ or [All])`));
 			} else {
-				const liveComps = findLiveToolComponents();
 				const showTurnHeaders = activeTurns !== null && activeTurns.length > 1;
 				const now = Date.now();
 				let timeCells = 0;
@@ -1934,11 +1851,6 @@ class RichToolsBody implements Component {
 
 					const emitCardBodyLine = (content: string) => {
 						const rowIdx = rows.length;
-						if (isRawImageLine(content)) {
-							rows.push(content);
-							bodyRows.set(rowIdx, { id: entry.id, startRow: cardStartRow });
-							return;
-						}
 						const clipped =
 							visibleWidth(content) > innerWidth
 								? truncateToWidth(content, innerWidth)
@@ -1950,60 +1862,7 @@ class RichToolsBody implements Component {
 					};
 
 					const bodyStartLen = rows.length;
-					const lower = entry.name.toLowerCase();
-					if (lower === "bash") {
-						this.renderRichBashBody(entry, innerWidth, zoomedTools, emitCardBodyLine);
-					} else if (
-						(lower === "read" || lower === "write") &&
-						!entry.image &&
-						this.renderRichCodeBody(entry, innerWidth, zoomedTools, emitCardBodyLine)
-					) {
-						// Rendered with Tree-sitter / syntax highlighting.
-					} else {
-						const comp = liveComps.get(entry.id);
-						if (comp && typeof comp.render === "function") {
-							const prevExpanded = Boolean((comp as any).expanded);
-							const canToggle = typeof comp.setExpanded === "function";
-							let rendered: string[] = [];
-							try {
-								if (!prevExpanded && canToggle) {
-									comp.setExpanded(true);
-								}
-								rendered = stripLeadingTrailingBlankLines(comp.render(innerWidth));
-							} catch {
-								rendered = [];
-							} finally {
-								if (!prevExpanded && canToggle) {
-									try {
-										comp.setExpanded(prevExpanded);
-									} catch {
-										/* ignore restore errors */
-									}
-								}
-							}
-							if (rendered.length > 0) {
-								for (const line of rendered) emitCardBodyLine(line);
-							} else {
-								this.renderFallbackBody(
-									entry,
-									innerWidth,
-									width,
-									zoomedTools,
-									emitCardBodyLine,
-									rows,
-								);
-							}
-						} else {
-							this.renderFallbackBody(
-								entry,
-								innerWidth,
-								width,
-								zoomedTools,
-								emitCardBodyLine,
-								rows,
-							);
-						}
-					}
+					this.renderRichBashBody(entry, innerWidth, zoomedTools, emitCardBodyLine);
 					for (let r = bodyStartLen; r < rows.length; r++) {
 						if (!bodyRows.has(r)) {
 							bodyRows.set(r, { id: entry.id, startRow: cardStartRow });
@@ -2129,256 +1988,6 @@ class RichToolsBody implements Component {
 
 		if (!emittedAny && entry.active) {
 			emitLine(th.fg("dim", "  …"));
-		}
-	}
-
-	private renderRichCodeBody(
-		entry: ToolEntry,
-		innerWidth: number,
-		zoomedTools: boolean,
-		emitLine: (content: string) => void,
-	): boolean {
-		// Never hide error messages on failed read/write calls behind parsed args.
-		if (entry.isError) return false;
-		const th = this.theme;
-		const isLight = isLightTheme(th);
-		const bodyWidth = Math.max(8, innerWidth - 2);
-		let parsed: Record<string, unknown> | null = null;
-		if (entry.args) {
-			try {
-				const raw = JSON.parse(entry.args);
-				if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-					parsed = raw as Record<string, unknown>;
-				}
-			} catch {
-				parsed = null;
-			}
-		}
-
-		const filePath = typeof parsed?.path === "string" ? parsed.path : "";
-		const lower = entry.name.toLowerCase();
-		const code =
-			lower === "write"
-				? typeof parsed?.content === "string"
-					? parsed.content
-					: entry.output
-				: entry.output;
-
-		if (!filePath || !code) {
-			if (entry.active) {
-				emitLine(th.fg("dim", "  …"));
-				return true;
-			}
-			return false;
-		}
-
-		let highlighted = highlightCodeTreeSitter(code, filePath, isLight);
-		if (!highlighted) {
-			const lang = getLanguageFromPath(filePath);
-			if (lang) {
-				try {
-					highlighted = highlightCode(code, lang);
-				} catch {
-					highlighted = null;
-				}
-			}
-		}
-		const lines =
-			highlighted ?? code.split(/\r?\n/).map((l) => th.fg("toolOutput", l));
-		const cap = zoomedTools ? lines.length : MAX_EXPANDED_RICH_LINES;
-		const shown = lines.slice(0, cap);
-		const totalLines =
-			lower === "read"
-				? Math.max(lines.length, entry.outputLines ?? lines.length)
-				: lines.length;
-		const hidden = Math.max(0, totalLines - shown.length);
-
-		if (lower === "read") {
-			const offsetVal = parsed?.offset;
-			const startLine =
-				typeof offsetVal === "number" && Number.isFinite(offsetVal) && offsetVal >= 1
-					? Math.floor(offsetVal)
-					: 1;
-			const gutterWidth = String(startLine + Math.max(0, shown.length - 1)).length;
-			const codeWidth = Math.max(8, bodyWidth - gutterWidth - 1);
-			const blankGutter = " ".repeat(gutterWidth);
-			for (let i = 0; i < shown.length; i++) {
-				const num = th.fg("dim", String(startLine + i).padStart(gutterWidth));
-				const wrapped = wrapTextWithAnsi(shown[i]!, codeWidth);
-				emitLine(`  ${num} ${wrapped[0] ?? ""}`);
-				for (let j = 1; j < wrapped.length; j++) {
-					emitLine(`  ${blankGutter} ${wrapped[j]!}`);
-				}
-			}
-		} else {
-			for (const l of shown) {
-				for (const w of wrapTextWithAnsi(l, bodyWidth)) {
-					emitLine(`  ${w}`);
-				}
-			}
-		}
-
-		if (hidden > 0) {
-			emitLine(th.fg("dim", `  +${hidden} more`));
-		}
-		return true;
-	}
-
-	private renderFallbackBody(
-		entry: ToolEntry,
-		innerWidth: number,
-		width: number,
-		zoomedTools: boolean,
-		emitLine: (content: string) => void,
-		rows: string[],
-	): void {
-		const th = this.theme;
-		const bodyWidth = Math.max(8, innerWidth - 2);
-		let parsed: unknown;
-		if (entry.args) {
-			try {
-				parsed = JSON.parse(entry.args);
-			} catch {
-				parsed = undefined;
-			}
-		}
-
-		let emittedAny = false;
-
-		// 1. Pretty-printed syntax-highlighted JSON args (capped).
-		if (
-			parsed !== undefined &&
-			!(
-				typeof parsed === "object" &&
-				parsed !== null &&
-				!Array.isArray(parsed) &&
-				Object.keys(parsed).length === 0
-			)
-		) {
-			try {
-				const pretty = JSON.stringify(parsed, null, 2);
-				const argLines =
-					highlightCodeTreeSitter(pretty, "json", isLightTheme(th)) ??
-					highlightCode(pretty, "json");
-				const shown = argLines.slice(0, MAX_FALLBACK_ARG_LINES);
-				for (const l of shown) emitLine(`  ${l}`);
-				if (argLines.length > MAX_FALLBACK_ARG_LINES) {
-					emitLine(th.fg("dim", `  +${argLines.length - MAX_FALLBACK_ARG_LINES} more`));
-				}
-				emittedAny = true;
-			} catch {
-				/* skip unhighlightable args */
-			}
-		}
-
-		// 2. Edit diff if present.
-		if (entry.diff) {
-			for (const l of renderDiff(entry.diff).split(/\r?\n/)) {
-				emitLine(`  ${l}`);
-			}
-			emittedAny = true;
-		}
-
-		// 3. Syntax-highlighted output (if file path known for read/write), else toolOutput.
-		if (entry.output) {
-			const lower = entry.name.toLowerCase();
-			let filePath: string | undefined;
-			let lang: string | undefined;
-			if (
-				(lower === "read" || lower === "write") &&
-				parsed &&
-				typeof parsed === "object" &&
-				!Array.isArray(parsed) &&
-				typeof (parsed as Record<string, unknown>).path === "string"
-			) {
-				filePath = (parsed as Record<string, unknown>).path as string;
-				lang = getLanguageFromPath(filePath);
-			}
-			const tsHighlighted = filePath
-				? highlightCodeTreeSitter(entry.output, filePath, isLightTheme(th))
-				: null;
-			if (tsHighlighted) {
-				for (const hl of tsHighlighted) {
-					for (const w of wrapTextWithAnsi(hl, bodyWidth)) emitLine(`  ${w}`);
-				}
-			} else if (lang) {
-				try {
-					for (const hl of highlightCode(entry.output, lang)) {
-						for (const w of wrapTextWithAnsi(hl, bodyWidth)) emitLine(`  ${w}`);
-					}
-				} catch {
-					for (const raw of entry.output.split(/\r?\n/)) {
-						for (const w of wrapTextWithAnsi(
-							th.fg("toolOutput", capDisplayLine(raw, MAX_LINE_CHARS)),
-							bodyWidth,
-						))
-							emitLine(`  ${w}`);
-					}
-				}
-			} else {
-				for (const raw of entry.output.split(/\r?\n/)) {
-					for (const w of wrapTextWithAnsi(
-						th.fg("toolOutput", capDisplayLine(raw, MAX_LINE_CHARS)),
-						bodyWidth,
-					))
-						emitLine(`  ${w}`);
-				}
-			}
-			emittedAny = true;
-		}
-
-		// 4. Inline image if present.
-		if (entry.image) {
-			this.emitImage(
-				entry.image,
-				width,
-				zoomedTools ? undefined : DRAWER_IMAGE_ROWS,
-				emitLine,
-				rows,
-			);
-			emittedAny = true;
-		}
-
-		if (!emittedAny && entry.active) {
-			emitLine(th.fg("dim", "  …"));
-		}
-	}
-
-	private emitImage(
-		img: ImageBlock,
-		width: number,
-		maxRows: number | undefined,
-		emitLine: (content: string) => void,
-		rows: string[],
-	): void {
-		const th = this.theme;
-		if (!getCapabilities().images) {
-			const dims = getImageDimensions(img.data, img.mimeType) ?? undefined;
-			emitLine(th.fg("toolOutput", `  ${imageFallback(img.mimeType, dims)}`));
-			return;
-		}
-		const key = `${maxRows ?? ""}:${img.mimeType}:${img.data}`;
-		let component = this.imageCache.get(key);
-		if (component) {
-			this.imageCache.delete(key);
-			this.imageCache.set(key, component);
-		} else {
-			component = new Image(
-				img.data,
-				img.mimeType,
-				{ fallbackColor: (s: string) => th.fg("toolOutput", s) },
-				maxRows ? { maxHeightCells: maxRows } : {},
-			);
-			this.imageCache.set(key, component);
-			while (this.imageCache.size > RichToolsBody.MAX_CACHED_IMAGES) {
-				this.imageCache.delete(this.imageCache.keys().next().value as string);
-			}
-		}
-		const edge = th.fg("border", "│");
-		const inset = edge + "  ";
-		const blank = edge + " ".repeat(Math.max(0, width - 1));
-		for (const l of component.render(Math.max(1, width - 4))) {
-			rows.push(l ? inset + l : blank);
 		}
 	}
 
@@ -3162,7 +2771,6 @@ export default function (pi: ExtensionAPI) {
 		toolsScope = cfg.toolsScope;
 		toolExpandGlobal = null;
 		zoomed = null;
-		answerDividerMode = cfg.answerDivider;
 		trimResponse = noSplit ? false : cfg.trimResponse;
 		// SV-14: arm the startup composition BEFORE reconstruct — the widget
 		// factory runs synchronously inside it and is the first point where the
@@ -3559,20 +3167,6 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	pi.registerCommand("split-divider", {
-		description:
-			"Response-only divider between successive answers: rule | space",
-		handler: async (args, ctx) => {
-			if (ctx.mode !== "tui") return;
-			const arg = String(args ?? "").trim().toLowerCase();
-			if (arg === "rule") answerDividerMode = "rule";
-			else if (arg === "space") answerDividerMode = "space";
-			else answerDividerMode = answerDividerMode === "rule" ? "space" : "rule";
-			if (anyPanelActive()) requestRender();
-			ctx.ui.notify(`Answer divider: ${answerDividerMode}`, "info");
-		},
-	});
-
 	pi.registerCommand("split-trim-response", {
 		description:
 			"Panel C: full transcript ↔ response-only (on|off) — response-only: pi's transcript without bash calls",
@@ -3704,7 +3298,6 @@ export default function (pi: ExtensionAPI) {
 				thinkingHudMode,
 				drawers: drawers.serialize(),
 				tree: fileTree.serialize(),
-				answerDivider: answerDividerMode,
 			});
 			ctx.ui.notify(
 				saved

@@ -62,9 +62,6 @@ export interface UiPanelsConfig {
 	 * "local" (Tier 1 local salience only), or "off" (plain thinkingText).
 	 * Defaults to "ai". */
 	thinkingHudMode?: ThinkingHudMode;
-	/** Divider between successive assistant messages in response-only mode:
-	 * "rule" = dim dashed line, "space" = plain blank line. Defaults to "rule". */
-	answerDivider?: "rule" | "space";
 	/** Tool panel detail mode. */
 	toolMode?: ToolMode;
 	/** Tool panel turn scope: "visible" (auto-sync with Messages viewport),
@@ -90,7 +87,6 @@ function boolOr(value: unknown, fallback: boolean): boolean {
 
 /** Normalize raw config with defaults (never throws). */
 export function normalizeConfig(raw: UiPanelsConfig): Required<{
-	answerDivider: "rule" | "space";
 	toolMode: ToolMode;
 	toolsScope: ToolsScope;
 	thinkingScope: ThinkingScope;
@@ -139,7 +135,6 @@ export function normalizeConfig(raw: UiPanelsConfig): Required<{
 	}
 
 	return {
-		answerDivider: root.answerDivider === "space" ? "space" : "rule",
 		toolMode: tm,
 		toolsScope:
 			root.toolsScope === "turn" || root.toolsScope === "all"

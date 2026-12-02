@@ -4,8 +4,6 @@ import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
 	initToolHighlighter,
 	isTreeSitterReady,
-	languageForPathOrName,
-	highlightCodeTreeSitter,
 	highlightBashCommand,
 	highlightCliOutputLine,
 	highlightCliOutput,
@@ -48,42 +46,6 @@ function makeMockTheme(appearance: "dark" | "light" = "dark"): Theme {
 	} as unknown as Theme;
 }
 
-test("languageForPathOrName maps common extensions, paths, and aliases", () => {
-	assert.equal(languageForPathOrName("split-view.ts"), "typescript");
-	assert.equal(languageForPathOrName("/abs/path/App.tsx"), "typescript");
-	assert.equal(languageForPathOrName("mod.mts"), "typescript");
-	assert.equal(languageForPathOrName("mod.cts"), "typescript");
-	assert.equal(languageForPathOrName("index.js"), "javascript");
-	assert.equal(languageForPathOrName("App.jsx"), "javascript");
-	assert.equal(languageForPathOrName("util.mjs"), "javascript");
-	assert.equal(languageForPathOrName("util.cjs"), "javascript");
-	assert.equal(languageForPathOrName("script.sh"), "bash");
-	assert.equal(languageForPathOrName("init.zsh"), "bash");
-	assert.equal(languageForPathOrName("bash"), "bash");
-	assert.equal(languageForPathOrName("app.rb"), "ruby");
-	assert.equal(languageForPathOrName("tasks.rake"), "ruby");
-	assert.equal(languageForPathOrName("foo.gemspec"), "ruby");
-	assert.equal(languageForPathOrName("main.go"), "go");
-	assert.equal(languageForPathOrName("train.py"), "python");
-	assert.equal(languageForPathOrName("lib.rs"), "rust");
-	assert.equal(languageForPathOrName("package.json"), "json");
-	assert.equal(languageForPathOrName("events.jsonl"), "json");
-	assert.equal(languageForPathOrName("tsconfig.jsonc"), "json");
-	assert.equal(languageForPathOrName("changes.diff"), "diff");
-	assert.equal(languageForPathOrName("fix.patch"), "diff");
-	assert.equal(languageForPathOrName("README.md"), "markdown");
-	assert.equal(languageForPathOrName("config.yml"), "yaml");
-	assert.equal(languageForPathOrName("config.yaml"), "yaml");
-	assert.equal(languageForPathOrName("regex"), "regex");
-
-	// Unsupported / empty inputs return null.
-	assert.equal(languageForPathOrName(undefined), null);
-	assert.equal(languageForPathOrName(""), null);
-	assert.equal(languageForPathOrName("image.png"), null);
-	assert.equal(languageForPathOrName("notes.txt"), null);
-	assert.equal(languageForPathOrName("binary.wasm"), null);
-});
-
 test("isLightTheme detects light appearance and defaults to dark", () => {
 	assert.equal(isLightTheme(undefined), false);
 	assert.equal(isLightTheme(makeMockTheme("dark")), false);
@@ -108,7 +70,7 @@ test("highlightBashCommand fallback works before Tree-sitter init and is lossles
 	assert.equal(highlightBashCommand("", theme), "");
 });
 
-test("initToolHighlighter + highlightCodeTreeSitter highlights TS, Bash, JSON, and Diff", async () => {
+test("initToolHighlighter loads the bash grammar once and calls back each time", async () => {
 	let readyCount = 0;
 	await initToolHighlighter(() => {
 		readyCount++;
@@ -122,49 +84,11 @@ test("initToolHighlighter + highlightCodeTreeSitter highlights TS, Bash, JSON, a
 	});
 	assert.equal(readyCount, 2);
 
-	// TypeScript (including multiline comment to verify per-line ANSI self-containment).
-	const tsCode = [
-		"/* line 1",
-		" * line 2",
-		" */",
-		"export const count: number = 42;",
-	].join("\n");
-	const tsLines = highlightCodeTreeSitter(tsCode, "split-view.ts", false);
-	assert.ok(tsLines !== null);
-	assert.equal(tsLines.length, 4);
-	assert.ok(tsLines[3]!.includes("\x1b["), "TS output should contain ANSI codes");
-	assert.equal(tsLines.map(stripAnsi).join("\n"), tsCode);
-	assert.ok(tsLines[1]!.includes("\x1b["), "multiline comment continuation should carry ANSI");
-
-	// Light theme produces distinct ANSI RGB codes from dark theme.
-	const tsLight = highlightCodeTreeSitter("const x = 1;", "ts", true);
-	const tsDark = highlightCodeTreeSitter("const x = 1;", "ts", false);
-	assert.ok(tsLight && tsDark);
-	assert.notEqual(tsLight[0], tsDark[0]);
-
-	// Bash
-	const bashLines = highlightCodeTreeSitter('echo "hello" && ls -la', "script.sh", false);
-	assert.ok(bashLines !== null && bashLines.length === 1);
-	assert.ok(bashLines[0]!.includes("\x1b["));
-	assert.equal(stripAnsi(bashLines[0]!), 'echo "hello" && ls -la');
-
-	// JSON
-	const jsonCode = '{\n  "name": "pi-split-view",\n  "count": 3\n}';
-	const jsonLines = highlightCodeTreeSitter(jsonCode, "package.json", false);
-	assert.ok(jsonLines !== null && jsonLines.length === 4);
-	assert.ok(jsonLines[1]!.includes("\x1b["));
-	assert.equal(jsonLines.map(stripAnsi).join("\n"), jsonCode);
-
-	// Diff
-	const diffCode = "@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;";
-	const diffLines = highlightCodeTreeSitter(diffCode, "patch.diff", false);
-	assert.ok(diffLines !== null && diffLines.length === 3);
-	assert.ok(diffLines.some((l) => l.includes("\x1b[")));
-	assert.equal(diffLines.map(stripAnsi).join("\n"), diffCode);
-
-	// Unsupported extension returns null for fallback.
-	assert.equal(highlightCodeTreeSitter("plain text", "notes.txt", false), null);
-	assert.equal(highlightCodeTreeSitter("plain text", undefined, false), null);
+	// Light and dark grammar colours differ for the same command.
+	const light = highlightBashCommand('echo "hello" && ls -la', undefined, true);
+	const dark = highlightBashCommand('echo "hello" && ls -la', undefined, false);
+	assert.notEqual(light, dark);
+	assert.equal(stripAnsi(dark), 'echo "hello" && ls -la');
 });
 
 test("highlightBashCommand with Tree-sitter ready preserves plain text and highlights flags/paths", () => {

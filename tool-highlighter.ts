@@ -6,36 +6,6 @@ import type { TerminalFormatter, TerminalOptions } from "@lumis-sh/lumis/formatt
 
 const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g;
 
-/**
- * Split an ANSI-styled string into lines while keeping every line self-contained:
- * if an SGR sequence is active across a newline (e.g. multi-line comments or
- * template strings), close it before the break and re-open it on the next line.
- */
-function splitAnsiLines(text: string): string[] {
-	const rawLines = text.split(/\r?\n/);
-	if (rawLines.length <= 1) return rawLines;
-
-	const out: string[] = [];
-	let activeSgr = "";
-
-	for (const line of rawLines) {
-		const prefixed = activeSgr ? activeSgr + line : line;
-		// Track active SGR codes through this line.
-		ANSI_SGR_RE.lastIndex = 0;
-		let m: RegExpExecArray | null;
-		while ((m = ANSI_SGR_RE.exec(line)) !== null) {
-			const seq = m[0];
-			if (seq === "\x1b[0m" || seq === "\x1b[m") {
-				activeSgr = "";
-			} else {
-				activeSgr += seq;
-			}
-		}
-		out.push(activeSgr ? prefixed + "\x1b[0m" : prefixed);
-	}
-	return out;
-}
-
 // ─── Theme helper ─────────────────────────────────────────────────────────────
 
 /**
@@ -44,97 +14,6 @@ function splitAnsiLines(text: string): string[] {
  */
 export function isLightTheme(theme?: Theme): boolean {
 	return theme?.appearance === "light";
-}
-
-// ─── Language mapping ─────────────────────────────────────────────────────────
-
-const LANGUAGE_MAP: Readonly<Record<string, string>> = {
-	// TypeScript
-	ts: "typescript",
-	tsx: "typescript",
-	mts: "typescript",
-	cts: "typescript",
-	typescript: "typescript",
-	// JavaScript
-	js: "javascript",
-	jsx: "javascript",
-	mjs: "javascript",
-	cjs: "javascript",
-	javascript: "javascript",
-	// Bash / Shell
-	sh: "bash",
-	bash: "bash",
-	zsh: "bash",
-	shell: "bash",
-	// Ruby
-	rb: "ruby",
-	rake: "ruby",
-	gemspec: "ruby",
-	ruby: "ruby",
-	// Go
-	go: "go",
-	golang: "go",
-	// Python
-	py: "python",
-	pyi: "python",
-	python: "python",
-	// Rust
-	rs: "rust",
-	rust: "rust",
-	// JSON
-	json: "json",
-	jsonl: "json",
-	jsonc: "json",
-	// Diff
-	diff: "diff",
-	patch: "diff",
-	// Markdown
-	md: "markdown",
-	markdown: "markdown",
-	mdx: "markdown",
-	// YAML
-	yml: "yaml",
-	yaml: "yaml",
-	// Regex
-	regex: "regex",
-	regexp: "regex",
-};
-
-const BASENAME_MAP: Readonly<Record<string, string>> = {
-	rakefile: "ruby",
-	gemfile: "ruby",
-	".bashrc": "bash",
-	".zshrc": "bash",
-	".bash_profile": "bash",
-	".zprofile": "bash",
-	".profile": "bash",
-};
-
-/**
- * Map a file path or language alias to one of the loaded Lumis Tree-sitter
- * grammar IDs, or `null` if unsupported.
- */
-export function languageForPathOrName(pathOrLang?: string): string | null {
-	if (!pathOrLang) return null;
-	const trimmed = pathOrLang.trim().toLowerCase();
-	if (!trimmed) return null;
-
-	// Direct language alias / bare extension (e.g. "ts", "typescript", "json", "bash").
-	const direct = LANGUAGE_MAP[trimmed];
-	if (direct) return direct;
-
-	// Extract basename from path.
-	const slashIdx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-	const base = slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
-	if (!base) return null;
-
-	const special = BASENAME_MAP[base];
-	if (special) return special;
-
-	const dotIdx = base.lastIndexOf(".");
-	if (dotIdx <= 0 || dotIdx === base.length - 1) return null;
-	const ext = base.slice(dotIdx + 1);
-	return LANGUAGE_MAP[ext] ?? null;
 }
 
 // ─── Lazy async Tree-sitter highlighter (@lumis-sh/lumis) ─────────────────────
@@ -161,8 +40,8 @@ function flushReadyCallbacks(): void {
 
 /**
  * Idempotent lazy initializer for the `@lumis-sh/lumis` Tree-sitter highlighter.
- * Loads all 12 installed WASM grammars and Catppuccin Mocha/Latte themes once
- * in the background. Invokes `onReady` when ready. Never throws.
+ * Loads the bash WASM grammar and Catppuccin Mocha/Latte themes once in the
+ * background. Invokes `onReady` when ready. Never throws.
  */
 export function initToolHighlighter(onReady?: () => void): Promise<void> {
 	if (highlighter) {
@@ -181,57 +60,16 @@ export function initToolHighlighter(onReady?: () => void): Promise<void> {
 
 	initPromise = (async () => {
 		try {
-			const [
-				lumisMod,
-				formattersMod,
-				mochaMod,
-				latteMod,
-				typescript,
-				javascript,
-				bash,
-				ruby,
-				go,
-				python,
-				rust,
-				json,
-				diff,
-				markdown,
-				yaml,
-				regex,
-			] = await Promise.all([
+			const [lumisMod, formattersMod, mochaMod, latteMod, bash] = await Promise.all([
 				import("@lumis-sh/lumis"),
 				import("@lumis-sh/lumis/formatters"),
 				import("@lumis-sh/themes/catppuccin_mocha"),
 				import("@lumis-sh/themes/catppuccin_latte"),
-				import("@lumis-sh/wasm-typescript"),
-				import("@lumis-sh/wasm-javascript"),
 				import("@lumis-sh/wasm-bash"),
-				import("@lumis-sh/wasm-ruby"),
-				import("@lumis-sh/wasm-go"),
-				import("@lumis-sh/wasm-python"),
-				import("@lumis-sh/wasm-rust"),
-				import("@lumis-sh/wasm-json"),
-				import("@lumis-sh/wasm-diff"),
-				import("@lumis-sh/wasm-markdown"),
-				import("@lumis-sh/wasm-yaml"),
-				import("@lumis-sh/wasm-regex"),
 			]);
 
 			const instance = await lumisMod.createHighlighter({
-				languages: [
-					typescript.default,
-					javascript.default,
-					bash.default,
-					ruby.default,
-					go.default,
-					python.default,
-					rust.default,
-					json.default,
-					diff.default,
-					markdown.default,
-					yaml.default,
-					regex.default,
-				],
+				languages: [bash.default],
 			});
 
 			lumisTerminalFn = formattersMod.terminal;
@@ -253,33 +91,6 @@ export function initToolHighlighter(onReady?: () => void): Promise<void> {
 /** True once the Tree-sitter highlighter and WASM grammars have initialized. */
 export function isTreeSitterReady(): boolean {
 	return highlighter !== null;
-}
-
-/**
- * Syntax-highlight `code` using Tree-sitter (`@lumis-sh/lumis`) if ready and
- * `pathOrLang` maps to a loaded grammar. Returns `string[]` (one entry per
- * line), or `null` so callers can fall back to Pi's built-in `highlightCode`.
- */
-export function highlightCodeTreeSitter(
-	code: string,
-	pathOrLang?: string,
-	lightTheme = false,
-): string[] | null {
-	if (!highlighter || !lumisTerminalFn) return null;
-	const lang = languageForPathOrName(pathOrLang);
-	if (!lang || !loadedLangs.has(lang)) return null;
-	const lumisTheme = lightTheme ? latteTheme : mochaTheme;
-	if (!lumisTheme) return null;
-
-	try {
-		const rendered = highlighter.highlight(
-			code,
-			lumisTerminalFn({ language: lang, theme: lumisTheme }),
-		);
-		return splitAnsiLines(rendered);
-	} catch {
-		return null;
-	}
 }
 
 // ─── Bash command highlighter ─────────────────────────────────────────────────
