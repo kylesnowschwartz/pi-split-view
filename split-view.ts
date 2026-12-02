@@ -2440,7 +2440,7 @@ class TranscriptWithoutTools extends Container {
 		);
 	}
 
-	override render(width: number): string[] {
+	override render(width: number): readonly string[] {
 		this.syncChildren();
 		return super.render(width);
 	}
