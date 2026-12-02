@@ -45,8 +45,8 @@
 		"image": "https://raw.githubusercontent.com/Hugo-W/pi-split-view/main/assets/gallery-preview.png"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": ">=1.2.0",
-		"@earendil-works/pi-tui": ">=1.2.0"
+		"@earendil-works/pi-coding-agent": ">=1.6.0",
+		"@earendil-works/pi-tui": ">=1.6.0"
 	},
 	"devDependencies": {
 		"@types/node": "^22.0.0",

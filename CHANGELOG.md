@@ -36,6 +36,7 @@ Notable changes to `pi-split-view`. Versioning is [SemVer](https://semver.org/).
 
 ### Changed
 
+- The extension needs pi 1.6.0 or later (`peerDependencies` was `>=1.2.0`).
 - The Tool Usage drawer holds `bash` calls of the main agent only. Every other tool
   call (read, edit, write and the rest) stays in the conversation as pi draws it.
 - Response-only mode draws pi's own transcript components minus `bash` calls and

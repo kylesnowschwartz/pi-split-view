@@ -204,8 +204,8 @@ gets narrower than that when the rest of the layout would drop below 76 columns.
 
 ## Install
 
-The sources are plain TypeScript loaded by pi's extension discovery; there is no build
-step.
+The extension needs pi 1.6.0 or later. The sources are plain TypeScript loaded by pi's
+extension discovery; there is no build step.
 
 ```sh
 # install as a pi package from this fork
