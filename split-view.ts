@@ -109,6 +109,7 @@ import {
 import {
 	initToolHighlighter,
 	highlightBashCommand,
+	styleBashRowLabel,
 	highlightCliOutputLine,
 	isLightTheme,
 } from "./tool-highlighter.ts";
@@ -135,6 +136,7 @@ import {
 	capToolText,
 	bashRowLabel,
 	bashRowTime,
+	capCommand,
 	fitToCells,
 	formatDuration,
 	padTime,
@@ -689,7 +691,7 @@ function ingestToolCall(id: string, name: string, args: any, startedAt?: number)
 		id,
 		name,
 		args: argsJson(args),
-		command: typeof args?.command === "string" ? args.command : "",
+		command: typeof args?.command === "string" ? capCommand(args.command) : "",
 		description: typeof args?.description === "string" ? args.description : undefined,
 		output: "",
 		active: true,
@@ -755,11 +757,9 @@ function toolHeaderRow(th: Theme, e: ToolEntry, textWidth: number): string {
 	}
 	const prefix = `${mark} ${name}${dur}`;
 	const room = textWidth - visibleWidth(prefix) - 1;
-	const args =
-		e.args && room >= 8
-			? th.fg("muted", ` ${truncateInline(e.args, room)}`)
-			: "";
-	return prefix + args;
+	const label = bashRowLabel(e.description, e.command);
+	const text = room >= 8 ? fitToCells(label.text, room, visibleWidth) : "";
+	return text ? `${prefix} ${th.fg("muted", text)}` : prefix;
 }
 
 /** Live-output view (bottom-frame [▶] / /split-tools-live): the pinned
@@ -1930,12 +1930,15 @@ class RichToolsBody implements Component {
 		const timePart = time ? `${th.fg("muted", time)}  ` : "";
 		const prefix = `${caret} ${mark} ${icon}  ${timePart}`;
 		const room = innerWidth - visibleWidth(prefix);
-		const label = bashRowLabel(e.description, e.command);
-		const fitted = fitToCells(label.text, room, visibleWidth);
-		if (!fitted) return prefix.trimEnd();
-		return label.isDescription
-			? prefix + fitted
-			: prefix + highlightBashCommand(fitted, th, isLightTheme(th));
+		const label = styleBashRowLabel(
+			e.description,
+			e.command,
+			room,
+			th,
+			isLightTheme(th),
+			visibleWidth,
+		);
+		return label ? prefix + label : prefix.trimEnd();
 	}
 
 	private renderRichBashBody(
@@ -2158,8 +2161,9 @@ function framedPanel(theme: Theme, d: PanelDef, ctl: PanelCtl): Component {
 /** The Messages region: the response-only ScrollView when trimResponse is on,
  * else pi's own transcript ScrollView. */
 function buildMessages(theme: Theme, base: Component | null): Component {
+	// Trim needs pi's chat container; without it Messages is the full transcript.
 	const msgScroll =
-		trimResponse && base
+		trimResponse && base && baseChatOf(base)
 			? ensureResponseScrollView(theme, base)
 			: (base ? baseTranscriptOf(base) : null) ??
 				(base ? ensureResponseScrollView(theme, base) : new Spacer(1));
@@ -2215,6 +2219,18 @@ function baseTranscriptOf(base: any): Component | null {
 		if (c && Object.hasOwn(c, "child")) return c as Component;
 	}
 	return null;
+}
+
+/** pi's chat container: the third child of the transcript's document
+ * ([header, resources, chat]), or null for any other tree shape. */
+function baseChatOf(base: any): Container | null {
+	try {
+		const kids = (baseTranscriptOf(base) as any)?.child?.children;
+		const chat = Array.isArray(kids) && kids.length === 3 ? kids[2] : null;
+		return chat && Array.isArray(chat.children) ? (chat as Container) : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Extract the editor dock from pi's base root (VStack[transcript, dock]). */
@@ -2319,17 +2335,8 @@ class ResponseBody implements Component {
 	private rowOffset = 0;
 
 	constructor(base: Component) {
-		let chat: unknown;
-		try {
-			const kids = (baseTranscriptOf(base) as any)?.child?.children;
-			if (Array.isArray(kids) && kids.length === 3) chat = kids[2];
-		} catch {
-			/* unexpected tree shape — no startup or chat rows */
-		}
-		this.transcript =
-			chat && Array.isArray((chat as any).children)
-				? new TranscriptWithoutTools(chat as Container)
-				: null;
+		const chat = baseChatOf(base);
+		this.transcript = chat ? new TranscriptWithoutTools(chat) : null;
 	}
 
 	setRowOffset(offset: number): void {
@@ -2586,7 +2593,7 @@ function reconcileLayout(theme: Theme): void {
 // ─── wiring ──────────────────────────────────────────────────────────────────
 
 export default function (pi: ExtensionAPI) {
-	registerBashTool(pi);
+	let bashToolRegistered = false;
 	pi.registerFlag("no-split", {
 		description: "Start bare: skip the split-view drawers (Thinking / Tool Usage)",
 		type: "boolean",
@@ -2753,6 +2760,12 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.on("session_start", (_e, ctx) => {
+		// The bash override is registered only while bash is active, since
+		// registering a tool named `bash` would activate it.
+		if (!bashToolRegistered && pi.getActiveTools().includes("bash")) {
+			registerBashTool(pi);
+			bashToolRegistered = true;
+		}
 		void initToolHighlighter(() => {
 			toolsVersionCounter++;
 			requestRender();
@@ -3193,6 +3206,13 @@ export default function (pi: ExtensionAPI) {
 				// keeps only the extracted editor dock. If the dock cannot be
 				// extracted, fail loudly instead of silently leaving the native
 				// transcript while claiming response-only.
+				if (!baseChatOf(base)) {
+					ctx.ui.notify(
+						"Response-only view unavailable: pi's chat container not found; keeping the full transcript",
+						"warning",
+					);
+					return;
+				}
 				if (!baseDockOf(base)) {
 					ctx.ui.notify(
 						"Panel C unavailable: editor dock not found in the layout root",

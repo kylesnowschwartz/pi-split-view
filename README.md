@@ -54,6 +54,8 @@ The Thinking drawer above is collapsed to its one-row bar; the Tool Usage drawer
 - **Bash description** — the extension registers pi's own `bash` tool with one more,
   optional parameter, `description`: what the command does, in 5–10 words. Execution,
   the other parameters, the prompt text and pi's own drawing of the call are unchanged.
+  The extension replaces pi's `bash` tool, so commands run with pi's local shell, and it
+  does so only in a session where `bash` is an active tool.
 - **Live tool output** — while a `bash` command that streams output runs, a `[▶]` button appears at the right end of the open drawer's bottom frame. It
   pins the drawer to that tool's raw output stream (last 300 lines, tail-following). The
   pinned tool does not change on its own, and live mode stays on after the tool ends;

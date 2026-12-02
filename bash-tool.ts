@@ -3,9 +3,10 @@
  *
  * The Tool Usage drawer shows the description on a closed bash row. Execution,
  * the other parameters, the prompt snippet and the guidelines come from pi's
- * own `createBashToolDefinition`, built with the same shell path and command
- * prefix settings pi uses for its built-in bash. Render slots are left out, so
- * pi draws the call with its built-in bash renderer.
+ * own `createBashToolDefinition`, built with the shell path and command
+ * prefix of the session's effective settings (`pi.getSettings()`, the same
+ * settings, with the same project trust, pi's built-in bash reads). Render
+ * slots are left out, so pi draws the call with its built-in bash renderer.
  */
 
 import {
@@ -20,35 +21,24 @@ export const BASH_DESCRIPTION_PARAMETER =
 
 type BashDefinition = ReturnType<typeof createBashToolDefinition>;
 
-/** pi's bash definition for a working directory, with the shell settings pi
- * applies to its built-in bash. */
-function builtInBash(cwd: string): BashDefinition {
-	let shellPath: string | undefined;
-	let commandPrefix: string | undefined;
+/** Shell path and command prefix of the session's effective settings; pi's
+ * defaults when the session's settings are not readable. */
+function sessionShellOptions(pi: ExtensionAPI): { shellPath?: string; commandPrefix?: string } {
 	try {
-		const settings = SettingsManager.create(cwd);
-		shellPath = settings.getShellPath();
-		commandPrefix = settings.getShellCommandPrefix();
+		const settings = SettingsManager.inMemory(pi.getSettings());
+		return {
+			shellPath: settings.getShellPath(),
+			commandPrefix: settings.getShellCommandPrefix(),
+		};
 	} catch {
-		/* unreadable settings: pi's defaults */
+		return {};
 	}
-	return createBashToolDefinition(cwd, { shellPath, commandPrefix });
 }
 
-/** Register the bash override. */
+/** Register the bash override. Call it only when bash is an active tool:
+ * registering a tool named `bash` activates it. */
 export function registerBashTool(pi: ExtensionAPI): void {
-	const base = builtInBash(process.cwd());
-	const byCwd = new Map<string, BashDefinition>([[process.cwd(), base]]);
-	const definitionFor = (cwd: string | undefined): BashDefinition => {
-		if (!cwd) return base;
-		let def = byCwd.get(cwd);
-		if (!def) {
-			def = builtInBash(cwd);
-			byCwd.set(cwd, def);
-		}
-		return def;
-	};
-
+	const base = createBashToolDefinition(process.cwd());
 	const parameters = Type.Object({
 		...base.parameters.properties,
 		description: Type.Optional(Type.String({ description: BASH_DESCRIPTION_PARAMETER })),
@@ -66,7 +56,8 @@ export function registerBashTool(pi: ExtensionAPI): void {
 			ctx: Parameters<BashDefinition["execute"]>[4],
 		) {
 			const { description: _description, ...bashParams } = params;
-			return definitionFor(ctx?.cwd).execute(
+			const cwd = ctx?.cwd || process.cwd();
+			return createBashToolDefinition(cwd, sessionShellOptions(pi)).execute(
 				toolCallId,
 				bashParams as any,
 				signal,
