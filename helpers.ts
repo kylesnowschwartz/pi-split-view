@@ -223,15 +223,32 @@ function codePointCells(text: string): number {
 	return Array.from(text).length;
 }
 
-/** `text` cut to `cells` cells, ending in `…` when cut. */
+/** A bash command as the drawer stores it: at most MAX_TOOL_TEXT_CHARS
+ * UTF-16 units from its start, never ending mid surrogate pair. */
+export function capCommand(command: string): string {
+	if (command.length <= MAX_TOOL_TEXT_CHARS) return command;
+	let end = MAX_TOOL_TEXT_CHARS;
+	if (isHighSurrogate(command.charCodeAt(end - 1))) end--;
+	return command.slice(0, end);
+}
+
+/** `text` cut to `cells` cells, ending in `…` when cut. Every code point
+ * takes at least one cell, so only the first `cells + 1` code points are
+ * measured. */
 export function fitToCells(
 	text: string,
 	cells: number,
 	measure: (text: string) => number = codePointCells,
 ): string {
 	if (cells <= 0) return "";
-	if (measure(text) <= cells) return text;
-	const chars = Array.from(text);
+	const head: string[] = [];
+	for (const ch of text) {
+		head.push(ch);
+		if (head.length > cells) break;
+	}
+	const bounded = head.join("");
+	if (bounded.length === text.length && measure(text) <= cells) return text;
+	const chars = head;
 	while (chars.length > 0 && measure(chars.join("")) + 1 > cells) chars.pop();
 	return `${chars.join("").trimEnd()}…`;
 }
@@ -247,7 +264,7 @@ export interface TranscriptChild {
 	constructor: { name: string };
 	/** Tool name of a `ToolExecutionComponent` row. */
 	toolName?: unknown;
-	lastMessage?: { content?: unknown };
+	lastMessage?: { content?: unknown; stopReason?: unknown };
 	text?: unknown;
 }
 
@@ -255,7 +272,9 @@ export interface TranscriptChild {
  * Whether response-only mode draws a child of pi's transcript: everything
  * but bash calls (the Tool Usage drawer holds those), internal
  * task-notification/progress-warning user messages, and assistant messages
- * with no text, which would draw only a thinking label or nothing.
+ * with no text, which would draw only a thinking label or nothing. A
+ * text-less assistant message that stopped on an error or an abort stays: it
+ * draws pi's error or abort notice.
  */
 export function keepsInResponseOnly(child: TranscriptChild): boolean {
 	const kind = child?.constructor?.name;
@@ -267,6 +286,8 @@ export function keepsInResponseOnly(child: TranscriptChild): boolean {
 		return true;
 	}
 	if (kind !== "AssistantMessageComponent") return true;
+	const stopReason = child.lastMessage?.stopReason;
+	if (stopReason === "error" || stopReason === "aborted") return true;
 	const content = child.lastMessage?.content;
 	if (!Array.isArray(content)) return true;
 	return content.some(

@@ -25,6 +25,7 @@ import {
 	type ThinkingPalette,
 	type TurnSpan,
 	bashRowLabel,
+	capCommand,
 	bashRowTime,
 	durationText,
 	firstLinePlain,
@@ -757,4 +758,27 @@ test("padTime pads to the widest time so labels line up", () => {
 	assert.equal(padTime("0.4s", 5), "0.4s ");
 	assert.equal(padTime("1m05s", 5), "1m05s");
 	assert.equal(padTime("", 3), "   ");
+});
+
+test("keepsInResponseOnly keeps a text-less assistant message that stopped on an error or abort", () => {
+	const assistant = (stopReason: string) => ({
+		constructor: { name: "AssistantMessageComponent" },
+		lastMessage: { content: [{ type: "thinking", thinking: "hm" }], stopReason },
+	});
+	assert.equal(keepsInResponseOnly(assistant("error")), true);
+	assert.equal(keepsInResponseOnly(assistant("aborted")), true);
+	assert.equal(keepsInResponseOnly(assistant("toolUse")), false);
+});
+
+test("a 50,000 character one-line command is capped and its label cut fast", () => {
+	const command = "echo " + "x".repeat(50_000);
+	const started = performance.now();
+	const stored = capCommand(command);
+	const label = fitToCells(bashRowLabel(undefined, stored).text, 80);
+	const elapsed = performance.now() - started;
+	assert.ok(stored.length <= 32 * 1024);
+	assert.ok(stored.startsWith("echo x"));
+	assert.equal(Array.from(label).length, 80);
+	assert.ok(label.endsWith("…"));
+	assert.ok(elapsed < 50, `took ${elapsed}ms`);
 });
