@@ -160,12 +160,15 @@ export function isInternalNotificationText(text: string): boolean {
 	);
 }
 
-/** The one tool whose calls the Tool Usage drawer holds. */
-export const DRAWER_TOOL_NAME = "bash";
+/** The tools whose calls the Tool Usage drawer holds. */
+export const DRAWER_TOOL_NAMES: readonly string[] = ["bash", "codemode"];
 
-/** Whether the Tool Usage drawer holds calls of this tool. */
-export function isDrawerTool(toolName: unknown): boolean {
-	return toolName === DRAWER_TOOL_NAME;
+/** Whether the Tool Usage drawer holds this call: a bash or codemode call of
+ * the main agent. A call another tool made (one with a parent call id, such as
+ * a tool call inside a codemode script) belongs to its parent's row. */
+export function isDrawerTool(toolName: unknown, parentToolCallId?: unknown): boolean {
+	if (typeof parentToolCallId === "string" && parentToolCallId) return false;
+	return typeof toolName === "string" && DRAWER_TOOL_NAMES.includes(toolName);
 }
 
 /** `0.4s` under ten seconds, `12s` under a minute, `1m05s` past it. */
@@ -270,7 +273,7 @@ export interface TranscriptChild {
 
 /**
  * Whether response-only mode draws a child of pi's transcript: everything
- * but bash calls (the Tool Usage drawer holds those), internal
+ * but bash and codemode calls (the Tool Usage drawer holds those), internal
  * task-notification/progress-warning user messages, and assistant messages
  * with no text, which would draw only a thinking label or nothing. A
  * text-less assistant message that stopped on an error or an abort stays: it

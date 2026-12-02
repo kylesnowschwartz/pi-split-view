@@ -17,7 +17,7 @@
  * is set and pi's own layout shows. The drawers need the layout engine and
  * only work in fullscreen.
  *
- * With trimResponse on, Messages is pi's transcript minus bash calls (the
+ * With trimResponse on, Messages is pi's transcript minus bash and codemode calls (the
  * Tool Usage drawer holds those) instead of the full transcript.
  *
  * Commands:
@@ -47,7 +47,7 @@
  * Panel C trim mode (trimResponse): the transcript region of pi's base root is
  * swapped for an extension-owned ScrollView over pi's own startup header,
  * loaded-resources listing and the LIVE children of pi's chat container minus
- * bash call rows (SV-26). Every other row, including non-bash tool calls,
+ * bash and codemode call rows (SV-26). Every other row, including other tool calls,
  * draws exactly as in the full transcript. The editor dock
  * (pending/status/editor/footer) is reused verbatim, so input is untouched.
  *
@@ -1702,9 +1702,9 @@ class ThinkingBody implements Component {
 }
 
 /**
- * Tool Usage panel body: renders each bash call as a compact row with an
- * expand/collapse caret; an expanded row shows the highlighted command and
- * its output.
+ * Tool Usage panel body: renders each bash and codemode call as a compact row
+ * with an expand/collapse caret; an expanded row shows the highlighted command
+ * or script and its output.
  */
 class RichToolsBody implements Component {
 	private cacheVersion = -1;
@@ -2203,7 +2203,7 @@ function buildZoom(theme: Theme, id: PanelId): Component | null {
  */
 let responseScrollView: ScrollView | null = null;
 
-/** Container for the trimmed doc (startup containers + transcript minus bash calls), the
+/** Container for the trimmed doc (startup containers + transcript minus bash and codemode calls), the
  * child of responseScrollView. Built lazily; holds live references into pi's
  * base tree, so it stays valid across theme changes and resource reloads. */
 let responseDocHost: Container | null = null;
@@ -2291,7 +2291,7 @@ function buildTrimDoc(base: Component): Container {
 }
 
 /**
- * pi's own transcript minus bash calls. It draws the LIVE components of pi's
+ * pi's own transcript minus bash and codemode calls. It draws the LIVE components of pi's
  * chat container, so whatever pi and other extensions draw there (markdown
  * transformers, custom entries, custom messages, notices) renders and takes
  * mouse input as in the full transcript. The kept children are re-read on
@@ -2327,7 +2327,7 @@ class TranscriptWithoutTools extends Container {
 }
 
 /**
- * The body of the trimmed doc: pi's transcript minus bash calls. An
+ * The body of the trimmed doc: pi's transcript minus bash and codemode calls. An
  * unexpected base tree shape (no chat container) draws nothing.
  */
 class ResponseBody implements Component {
@@ -2872,9 +2872,10 @@ export default function (pi: ExtensionAPI) {
 
 	// Tool stream.
 	pi.on("tool_execution_start", (event) => {
-		// The file tree sees every tool; the drawer holds bash calls only.
+		// The file tree sees every tool, inner calls of a codemode script
+		// included; the drawer holds the main agent's bash and codemode calls.
 		fileTree.toolStart(event.toolCallId, event.toolName, event.args);
-		if (isDrawerTool(event.toolName)) {
+		if (isDrawerTool(event.toolName, event.parentToolCallId)) {
 			// SV-17: same ingest path the branch rebuild uses.
 			ingestToolCall(event.toolCallId, event.toolName, event.args, Date.now());
 			drawers.onToolStart();
@@ -3182,7 +3183,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.registerCommand("split-trim-response", {
 		description:
-			"Panel C: full transcript ↔ response-only (on|off) — response-only: pi's transcript without bash calls",
+			"Panel C: full transcript ↔ response-only (on|off) — response-only: pi's transcript without bash and codemode calls",
 		handler: async (args, ctx) => {
 			if (ctx.mode !== "tui") {
 				ctx.ui.notify("/split-trim-response requires interactive mode", "error");

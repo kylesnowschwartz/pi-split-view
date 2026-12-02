@@ -26,6 +26,7 @@ import {
 	type TurnSpan,
 	bashRowLabel,
 	capCommand,
+	isDrawerTool,
 	bashRowTime,
 	durationText,
 	firstLinePlain,
@@ -781,4 +782,15 @@ test("a 50,000 character one-line command is capped and its label cut fast", () 
 	assert.equal(Array.from(label).length, 80);
 	assert.ok(label.endsWith("…"));
 	assert.ok(elapsed < 50, `took ${elapsed}ms`);
+});
+
+test("isDrawerTool holds the main agent's bash and codemode calls only", () => {
+	assert.equal(isDrawerTool("bash"), true);
+	assert.equal(isDrawerTool("codemode"), true);
+	assert.equal(isDrawerTool("read"), false);
+	assert.equal(isDrawerTool("bash", "call_1"), false);
+	assert.equal(isDrawerTool("bash", ""), true);
+	const row = (toolName: string) => ({ constructor: { name: "ToolExecutionComponent" }, toolName });
+	assert.equal(keepsInResponseOnly(row("codemode")), false);
+	assert.equal(keepsInResponseOnly(row("read")), true);
 });
