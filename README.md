@@ -41,9 +41,11 @@ The Thinking drawer above is collapsed to its one-row bar; the Tool Usage drawer
   questions, locally or refined by a fast model. `/split-thinking-scope turn` keeps the
   current turn only. Scrolling away from the end holds the position while new reasoning
   streams in.
-- **Tool Usage drawer** — one card per `bash` call of the main agent. Every other tool
-  call (read, edit, write and the rest) stays in Messages as pi draws it. A closed card
-  reads caret (`▸` closed, `▾` open), status mark, bash icon, time, then a label. The
+- **Tool Usage drawer** — one card per `bash` or `codemode` call of the main agent. A
+  tool call made inside a codemode script is listed in its script's card, not as its
+  own card. Every other tool call (read, edit, write and the rest) stays in Messages as
+  pi draws it. A closed card reads caret (`▸` closed, `▾` open), status mark, tool
+  icon, time, then a label. The
   time counts whole seconds while the command runs (`7s`) and reads `0.4s`, `12s` or
   `1m05s` once it ends; every time is padded to the widest one in view so the labels
   line up. The label is the call's description, or, when there is none, the command's
@@ -51,6 +53,13 @@ The Thinking drawer above is collapsed to its one-row bar; the Tool Usage drawer
   expanded card shows the highlighted command and its output. Click a card header to
   expand or collapse it; `/split-tools-expand` sets all cards at once. History is
   rebuilt from the session on resume, branch switch and compaction.
+- **Codemode card** — the label is the script's leading comment (after any
+  `// @options:` line), or else its first line of code with JavaScript highlighting.
+  An open card shows the script, one line per tool call it made (status, tool,
+  arguments, time, and the error of a failed call), then its output. While codemode is
+  active, the model is asked to start each script with that comment. Codemode is off by
+  default; turn it on with `pi --tools +codemode` or `"defaultTools": ["+codemode"]` in
+  pi's settings.
 - **Bash description** — the extension registers pi's own `bash` tool with one more,
   optional parameter, `description`: what the command does, in 5–10 words. Execution,
   the other parameters, the prompt text and pi's own drawing of the call are unchanged.
@@ -67,8 +76,8 @@ The Thinking drawer above is collapsed to its one-row bar; the Tool Usage drawer
 - **Zoom** — `[↗]` on a drawer expands its panel over the whole area above the editor.
   A zoomed Tool Usage panel shows every card expanded.
 - **Response-only Messages** — `/split-trim-response` swaps pi's transcript for pi's
-  own transcript minus `bash` calls and assistant messages without text. Every other
-  row, non-bash tool calls included, draws as in the full transcript, so what other
+  own transcript minus `bash` and `codemode` calls and assistant messages without text. Every other
+  row, other tool calls included, draws as in the full transcript, so what other
   extensions draw there (markdown transformers, custom entries, custom messages)
   renders and takes clicks.
 - **File tree pane** — a right column at full height shows the session's working
@@ -149,7 +158,7 @@ The drawers and the file tree need pi's fullscreen mode (`"tuiMode": "fullscreen
 | `/split-tools-expand [all\|collapse\|auto]` | expand all tool cards, collapse all, or auto (running tools expanded); no argument cycles |
 | `/split-tools-live [off]` | live output of a streaming tool: pins the newest one, or opens a picker when there is a choice; `off` returns to all tools |
 | `/split-turn [prev\|next\|live\|all\|<N>]` | page Thinking and Tool Usage by turn; no argument reports the current turn |
-| `/split-trim-response [on\|off]` | Messages: full transcript ↔ transcript minus `bash` calls |
+| `/split-trim-response [on\|off]` | Messages: full transcript ↔ transcript minus `bash` and `codemode` calls |
 | `/split-save` | store the current options, drawer state and file tree state as startup defaults for new windows |
 
 Start pi with `--no-split` to begin with the bare pi layout; `/split` then turns the

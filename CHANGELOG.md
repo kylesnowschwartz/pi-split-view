@@ -6,6 +6,11 @@ Notable changes to `pi-split-view`. Versioning is [SemVer](https://semver.org/).
 
 ### Added
 
+- Codemode calls in the Tool Usage drawer: a codemode script gets a card labelled by
+  its leading comment or first line of code; the open card shows the script, the tool
+  calls it made and its output. Tool calls made inside a script no longer get cards of
+  their own. While codemode is active, the model is asked to start each script with a
+  one-line comment saying what it does.
 - The drawers view: Messages on top, pi's editor below it, then a Thinking drawer and a
   Tool Usage drawer at the bottom of the screen. Each drawer is a one-row bar when
   collapsed and a framed panel when open. A drawer opens on the first thinking block or
